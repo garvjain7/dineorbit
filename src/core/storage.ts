@@ -1,0 +1,95 @@
+import type { DomainEvent } from './events'
+
+export const EVENT_KEY_PREFIX = 'dineorbit:event:v2:'
+export type AppendOptions = { persist?: boolean }
+export interface EventStore {
+  read(): DomainEvent[]
+  append(event: DomainEvent, options?: AppendOptions): DomainEvent[]
+  clear(): void
+  subscribe(listener: (event: DomainEvent) => void): () => void
+  isMemoryOnly(): boolean
+}
+
+export function sortEvents(events: DomainEvent[]): DomainEvent[] {
+  return [...events].sort((a, b) => a.ts - b.ts || a.id.localeCompare(b.id))
+}
+
+export function createEventStore(storage?: Storage, channel?: BroadcastChannel): EventStore {
+  let targetStorage = storage
+  let memoryOnly = false
+  if (!targetStorage) {
+    try { targetStorage = globalThis.localStorage } catch { memoryOnly = true }
+  }
+  const targetChannel = channel ?? (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('dineorbit:events:v2') : undefined)
+  const memory = new Map<string, DomainEvent>()
+  const listeners = new Set<(event: DomainEvent) => void>()
+  const notify = (event: DomainEvent) => listeners.forEach(listener => listener(event))
+  const scan = (): DomainEvent[] => {
+    const events = new Map(memory)
+    if (!memoryOnly) {
+      try {
+        for (let index = 0; index < (targetStorage?.length ?? 0); index += 1) {
+          const key = targetStorage?.key(index)
+          if (!key?.startsWith(EVENT_KEY_PREFIX)) continue
+          try {
+            const event = JSON.parse(targetStorage?.getItem(key) ?? 'null') as DomainEvent | null
+            if (event?.id) events.set(event.id, event)
+          } catch { /* Ignore one malformed event and keep hydrating. */ }
+        }
+      } catch { memoryOnly = true }
+    }
+    return sortEvents([...events.values()])
+  }
+  const persist = (event: DomainEvent): void => {
+    memory.set(event.id, event)
+    if (memoryOnly) return
+    try { targetStorage?.setItem(`${EVENT_KEY_PREFIX}${encodeURIComponent(event.id)}`, JSON.stringify(event)) }
+    catch { memoryOnly = true }
+  }
+  const clearStorage = (): void => {
+    memory.clear()
+    try {
+      const keys: string[] = []
+      for (let index = 0; index < (targetStorage?.length ?? 0); index += 1) {
+        const key = targetStorage?.key(index)
+        if (key?.startsWith(EVENT_KEY_PREFIX)) keys.push(key)
+      }
+      keys.forEach(key => targetStorage?.removeItem(key))
+    } catch { memoryOnly = true }
+  }
+  if (targetChannel) targetChannel.onmessage = (message: MessageEvent<{ event: DomainEvent; persist: boolean } | DomainEvent>) => {
+    const payload = message.data
+    const event = 'event' in payload ? payload.event : payload
+    const shouldPersist = 'event' in payload ? payload.persist : event.type !== 'RESET'
+    if (event.type === 'RESET') clearStorage()
+    else if (shouldPersist) persist(event)
+    else memory.set(event.id, event)
+    notify(event)
+  }
+  if (typeof window !== 'undefined') window.addEventListener('storage', event => {
+    if (!event.key?.startsWith(EVENT_KEY_PREFIX) || !event.newValue) return
+    try {
+      const item = JSON.parse(event.newValue) as DomainEvent
+      if (!memory.has(item.id)) { memory.set(item.id, item); notify(item) }
+    } catch { /* Malformed external writes do not block the app. */ }
+  })
+  return {
+    read: scan,
+    append(event, options = {}) {
+      if (scan().some(item => item.id === event.id)) return scan()
+      if (options.persist !== false) persist(event)
+      else memory.set(event.id, event)
+      targetChannel?.postMessage({ event, persist: options.persist !== false })
+      notify(event)
+      return scan()
+    },
+    clear() {
+      clearStorage()
+      const reset: DomainEvent = { id: `reset:${Date.now()}`, ts: Date.now(), actorId: 'system', type: 'RESET' }
+      targetChannel?.postMessage({ event: reset, persist: false })
+      notify(reset)
+    },
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
+    isMemoryOnly: () => memoryOnly,
+  }
+}
