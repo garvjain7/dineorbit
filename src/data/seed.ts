@@ -6,4 +6,4 @@ import { seedCategories } from './categories'
 import { seedSettings } from './settings'
 import { seedStaff } from './staff'
 
-export const seedData: SeedData = { menu: seedMenu, tables: seedTables, stations: seedStations, categories: seedCategories, settings: seedSettings, staff: seedStaff }
+export const seedData: SeedData = { tenantId: 'restaurant-demo', menu: seedMenu, tables: seedTables, stations: seedStations, categories: seedCategories, settings: seedSettings, staff: seedStaff }

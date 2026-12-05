@@ -3,24 +3,26 @@ import type { Role, StaffAccount } from './events'
 import { roleCan } from './selectors'
 import { validateStaff } from './validation'
 
-export type Capability = 'guest-order' | 'menu-edit' | 'table-edit' | 'settings-edit' | 'staff-edit' | 'manual-order' | 'cancel-before-send' | 'void-after-send' | 'answer-help' | 'mark-served' | 'confirm-cash' | 'ticket-done' | 'mark-unavailable'
+export type Capability = 'guest-order' | 'menu-edit' | 'table-edit' | 'settings-edit' | 'staff-edit' | 'manual-order' | 'cancel-before-send' | 'void-after-send' | 'answer-help' | 'mark-served' | 'confirm-cash' | 'ticket-done' | 'mark-unavailable' | 'meal-finished' | 'clear-table'
 const capabilities: Record<Role, Capability[]> = {
   Guest: ['guest-order'],
-  Admin: ['guest-order', 'menu-edit', 'table-edit', 'settings-edit', 'staff-edit', 'manual-order', 'cancel-before-send', 'void-after-send', 'answer-help', 'mark-served', 'confirm-cash', 'ticket-done', 'mark-unavailable'],
+  Admin: ['guest-order', 'menu-edit', 'table-edit', 'settings-edit', 'staff-edit', 'manual-order', 'cancel-before-send', 'void-after-send', 'answer-help', 'mark-served', 'confirm-cash', 'ticket-done', 'mark-unavailable', 'meal-finished', 'clear-table'],
   Manager: ['menu-edit', 'table-edit', 'void-after-send'],
-  Waiter: ['manual-order', 'cancel-before-send', 'void-after-send', 'answer-help', 'mark-served', 'confirm-cash'],
+  Waiter: ['manual-order', 'cancel-before-send', 'void-after-send', 'answer-help', 'mark-served', 'confirm-cash', 'meal-finished', 'clear-table'],
   Cook: ['ticket-done', 'mark-unavailable'],
 }
 
 export const can = (role: Role, capability: Capability): boolean => capabilities[role].includes(capability)
 export const canAccessPath = roleCan
 export function authenticate(state: AppState, email: string, password: string): StaffAccount | undefined {
-  const normalized = email.trim().toLowerCase()
-  return Object.values(state.staff).find(account => account.active && account.email.toLowerCase() === normalized && account.password === password)
+  const loginId = email.trim().toLocaleLowerCase()
+  return Object.values(state.staff).find(account => account.active && account.tenantId === state.tenantId && account.username.toLocaleLowerCase() === loginId && account.password === password)
 }
 export function validateStaffSave(state: AppState, staff: Omit<StaffAccount, 'active'>): string[] {
   const errors = validateStaff(staff)
   const current = state.staff[staff.id]
+  if (staff.tenantId !== state.tenantId) errors.push('Staff accounts must belong to this restaurant.')
+  if (Object.values(state.staff).some(account => account.id !== staff.id && account.tenantId === state.tenantId && account.active && account.username.toLocaleLowerCase() === staff.username.toLocaleLowerCase())) errors.push('User ID must be unique within this restaurant.')
   if (current?.active && current.role === 'Admin' && staff.role !== 'Admin' && isLastActiveAdmin(state, staff.id)) errors.push('The last active Admin cannot be demoted.')
   return errors
 }

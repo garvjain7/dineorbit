@@ -18,13 +18,14 @@ class MemoryStorage implements Storage {
 describe('roles and demo authentication', () => {
   it('authenticates only active staff accounts and keeps route checks role based', () => {
     const state = initialState(seedData)
-    expect(authenticate(state, ' ADMIN@DINEORBIT.DEMO ', 'admin-demo')?.role).toBe('Admin')
-    expect(authenticate(state, 'admin@dineorbit.demo', 'wrong')).toBeUndefined()
+    expect(authenticate(state, ' ADMIN ', 'admin-demo')?.role).toBe('Admin')
+    expect(authenticate(state, 'admin@dineorbit.demo', 'admin-demo')).toBeUndefined()
     expect(can('Cook', 'ticket-done')).toBe(true)
     expect(can('Cook', 'settings-edit')).toBe(false)
     expect(canAccessPath('Guest', '/t/generated-table')).toBe(true)
     expect(canAccessPath('Waiter', '/manager/settings')).toBe(false)
-    expect(isLastActiveAdmin(state, 'seed-admin')).toBe(true)
+    const admin = Object.values(state.staff).find(account => account.role === 'Admin')!
+    expect(isLastActiveAdmin(state, admin.id)).toBe(true)
   })
 })
 

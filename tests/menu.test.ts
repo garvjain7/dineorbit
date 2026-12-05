@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest'
 import type { DomainEvent, EditableMenuItem, SeedData } from '../src/core/events'
 import { initialState, reducer } from '../src/core/reducer'
 import { selectCart, validateItem } from '../src/core/menu'
-import { selectVisitBill, ticketsByStation } from '../src/core/selectors'
+import { selectGuestMenuView, selectVisitBill, ticketsByStation } from '../src/core/selectors'
 import { seedData } from '../src/data/seed'
 
 const seed: SeedData = {
   ...structuredClone(seedData),
-  tables: Array.from({ length: 12 }, (_, index) => ({ id: `table-${index + 1}`, name: `Zone ${index + 1}` })),
+  tables: Array.from({ length: 12 }, (_, index) => ({ id: `table-${index + 1}`, name: `Zone ${index + 1}`, qrRef: `qr-fixture-${index + 1}` })),
   stations: [{ id: 'hot', name: 'Hot line' }, { id: 'cold', name: 'Cold line' }],
   menu: [{ id: 'dish-one', name: 'House bowl', price: 1299, categoryId: 'mains', stationId: 'hot', prepMinutes: 8 }],
   settings: { ...structuredClone(seedData.settings), currency: { code: 'USD', locale: 'en-US', decimals: 2 }, categories: [{ id: 'mains', name: 'Meals' }] },
@@ -97,5 +97,16 @@ describe('editable menu business rules', () => {
   it('requires configured stations and categories instead of fixed names', () => {
     const bad = { ...dish, id: 'bad', stationId: 'missing', categoryId: 'missing' }
     expect(validateItem(bad, initialState(seed))).toHaveLength(2)
+  })
+
+  it('selects guest menu categories, search matches and live cart pricing', () => {
+    const state = initialState(seed)
+    const all = selectGuestMenuView(state, seed.tables[4]!.qrRef, 'Query Restaurant', 'all', '', [{ itemId: dish.id, quantity: 2 }])
+    expect(all.table?.id).toBe(seed.tables[4]!.id)
+    expect(all.restaurantName).toBe('Query Restaurant')
+    expect(all.items.map(item => item.id)).toEqual([dish.id])
+    expect(all.cart.subtotal).toBe(dish.price * 2)
+    const filtered = selectGuestMenuView(state, seed.tables[4]!.id, undefined, 'not-configured', 'no match', [])
+    expect(filtered.items).toHaveLength(0)
   })
 })

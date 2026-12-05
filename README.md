@@ -1,6 +1,6 @@
 # DineOrbit
 
-A frontend-only restaurant ordering and operations demo. It uses a local append-only event log, localStorage, and same-browser tab sync. It does not connect to a server or process real payments.
+A frontend-only restaurant ordering and operations demo. It uses a local append-only event log, browser storage, and same-browser tab sync. It does not connect to a server or process real payments. Staff sign-in is a fixed demo credential check in the client, not production authentication.
 
 ## Run locally
 
@@ -10,29 +10,29 @@ A frontend-only restaurant ordering and operations demo. It uses a local append-
 
 ## Deploy
 
-Build with `npm run build` and deploy the `dist/` directory to Vercel or Netlify. The checked-in rewrite files route SPA paths back to `index.html`.
+Build with `npm run build` and deploy `dist/` to Vercel or Netlify. The checked-in rewrite files route SPA paths to `index.html`.
 
-## Demo accounts
+## Demo staff credentials
 
-The current prototype seed accounts are listed in `src/data/staff.ts`:
-
-| Role | Email | Password |
+| Role | User ID | Password |
 | --- | --- | --- |
-| Admin | admin@dineorbit.demo | admin-demo |
-| Manager | manager@dineorbit.demo | manager-demo |
-| Waiter | waiter@dineorbit.demo | waiter-demo |
-| Cook | cook@dineorbit.demo | cook-demo |
+| Admin | `admin` | `admin-demo` |
+| Manager | `manager` | `manager-demo` |
+| Waiter 1 | `waiter.north` | `north-demo` |
+| Waiter 2 | `waiter.south` | `south-demo` |
+| Cook | `cook.hot` | `hot-demo` |
+| Cook | `cook.drinks` | `drinks-demo` |
 
-These are demo credentials only and are not secure authentication.
+These credentials are seeded in `src/data/staff.ts` for local demo use. Every waiter sees the full floor and order inbox; Cook accounts are scoped to assigned stations. Guest ordering needs no sign-in and opens from a table QR URL.
 
 ## Five-minute walkthrough
 
-1. Open the guest route and choose an available menu item.
-2. Place the order and watch the live order summary.
-3. Open the owner preview with `/?role=owner` to edit a price, availability, or menu item.
-4. Use a second same-browser tab to see edits propagate to the guest menu.
-5. Restart the demo to restore the seeded state.
+1. Open the guest URL and browse the menu and dish sheet. In the cart, enter and confirm the numeric table number before placing the order.
+2. Open **Staff login** and sign in as a Waiter to see and serve every table and order.
+3. Sign out, then sign in as a Cook to see the assigned station tickets.
+4. Sign in as Admin or Manager to inspect the floor and menu controls.
+5. Open a second tab to see same-browser changes sync.
 
 ## Current limits
 
-This is still a prototype. Persistence is browser-local; cross-device sync, real authentication, payment processing, email delivery, and backend storage are not implemented. The current interface is partial and does not yet cover every staff, kitchen, floor, billing, and manager screen in `AGENTS.md`.
+This is still a prototype. Data is local to this browser; it is not production authentication or authorization. Cross-device sync, real payments, email delivery, and backend storage are not implemented. Billing, help, staff administration, restaurant settings, and parts of the floor/table management flow are still incomplete.

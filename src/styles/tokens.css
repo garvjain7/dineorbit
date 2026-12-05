@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-@theme {
+:root {
   --color-guest-canvas: #f7f5ef;
   --color-guest-surface: #ffffff;
   --color-guest-ink: #26312a;
@@ -17,8 +17,10 @@
   --font-sans: "Source Sans 3", ui-sans-serif, system-ui, sans-serif;
   --font-display: Lora, Georgia, serif;
   --spacing-unit: 4px;
+  color-scheme: light;
+  font-family: var(--font-sans);
+  color: var(--color-guest-ink);
+  background: var(--color-guest-canvas);
 }
-
-:root { color-scheme: light; font-family: var(--font-sans); color: var(--color-guest-ink); background: var(--color-guest-canvas); }
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; min-height: 100dvh; }

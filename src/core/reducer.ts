@@ -5,12 +5,13 @@ import { seedData } from '../data/seed'
 
 export type Order = { id: string; orderNo: number; visitId: string; roundId: string; tableId: string; items: OrderLineSnapshot[]; createdAt: number; actorId: string; sentAt?: number; servedAt?: number }
 export type Ticket = { id: string; orderId: string; visitId: string; roundId: string; tableId: string; stationId: string; itemIds: string[]; startedAt: number; doneAt?: number }
-export type Visit = { id: string; tableId: string; status: 'open' | 'closed'; orderIds: string[]; roundIds: string[]; diners: { id: string; name: string }[]; shares: { dinerId: string; weight: number }[]; tipPercent: number; payments: { dinerId: string; amount: number; method: string; status: 'paid' | 'cash-pending'; actorId: string; ts: number }[]; email?: string; rated?: number; billFrozen?: { subtotal: number; serviceCharge: number; tax: number; total: number; tipPercent: number; restaurantName: string } }
+export type Visit = { id: string; tableId: string; status: 'open' | 'closed'; startedAt: number; startedBy: string; closedAt?: number; clearedAt?: number; diningFinishedAt?: number; orderIds: string[]; roundIds: string[]; diners: { id: string; name: string }[]; shares: { dinerId: string; weight: number }[]; tipPercent: number; payments: { dinerId: string; amount: number; method: string; status: 'paid' | 'cash-pending'; actorId: string; ts: number }[]; email?: string; rated?: number; billFrozen?: { subtotal: number; serviceCharge: number; tax: number; total: number; tipPercent: number; restaurantName: string } }
 export type HelpRequest = { tableId: string; kind: 'call' | 'water' | 'napkins' | 'bill'; status: 'called' | 'on-way'; staffId?: string; ts: number }
 export type AppState = {
+  tenantId: string
   appliedIds: string[]; edits: Record<string, { ts: number; id: string }>; menu: Record<string, MenuItem>; tables: Record<string, Table>; stations: Record<string, Station>; categories: Record<string, Category>
   settings: RestaurantSettings; settingsEdit?: { ts: number; id: string }; restaurantNameEdited: boolean; staff: Record<string, StaffAccount>
-  visits: Record<string, Visit>; openVisitByTable: Record<string, string>; orders: Record<string, Order>; ticketsByStation: Record<string, Ticket[]>
+  visits: Record<string, Visit>; openVisitByTable: Record<string, string>; occupiedVisitByTable: Record<string, string>; orders: Record<string, Order>; ticketsByStation: Record<string, Ticket[]>
   help: Record<string, HelpRequest>; nextOrderNo: number; ambientEnabled: boolean; seed: SeedData
 }
 
@@ -19,6 +20,7 @@ const asRecord = <T extends { id: string }, U extends { id: string }>(items: T[]
 export function initialState(seed: SeedData = seedData): AppState {
   const copy = cloneSeed(seed)
   return {
+    tenantId: copy.tenantId,
     appliedIds: [],
     edits: {},
     menu: asRecord(copy.menu, item => ({ ...item, available: true, archived: false })),
@@ -27,7 +29,7 @@ export function initialState(seed: SeedData = seedData): AppState {
     categories: asRecord(copy.settings.categories, item => ({ ...item, archived: false })),
     settings: copy.settings, restaurantNameEdited: false,
     staff: asRecord(copy.staff, item => ({ ...item, active: true })),
-    visits: {}, openVisitByTable: {}, orders: {}, ticketsByStation: {}, help: {},
+    visits: {}, openVisitByTable: {}, occupiedVisitByTable: {}, orders: {}, ticketsByStation: {}, help: {},
     nextOrderNo: copy.settings.orderNumberStart, ambientEnabled: copy.settings.demo.ambientEnabled, seed: copy,
   }
 }
@@ -51,14 +53,14 @@ function shareAmounts(state: AppState, visit: Visit): number[] {
   amounts[0] = (amounts[0] ?? 0) + withTip - amounts.reduce((sum, amount) => sum + amount, 0)
   return amounts
 }
-function closeIfPaid(visit: Visit, amounts: number[]): Visit {
+function closeIfPaid(visit: Visit, amounts: number[], closedAt: number): Visit {
   const complete = amounts.every((amount, index) => {
     const dinerId = rawShares(visit)[index]?.dinerId
     return visit.payments.some(payment => payment.dinerId === dinerId && payment.status === 'paid' && payment.amount >= amount)
   })
-  return complete ? { ...visit, status: 'closed' } : visit
+  return complete ? { ...visit, status: 'closed', closedAt } : visit
 }
-const openOrderExists = (state: AppState, tableId: string): boolean => Boolean(state.openVisitByTable[tableId])
+const tableOccupied = (state: AppState, tableId: string): boolean => Boolean(state.occupiedVisitByTable[tableId])
 const openTicketAtStation = (state: AppState, stationId: string): boolean => (state.ticketsByStation[stationId] ?? []).some(ticket => !ticket.doneAt)
 const activeDishUsesStation = (state: AppState, stationId: string): boolean => Object.values(state.menu).some(item => !item.archived && item.stationId === stationId)
 const validDish = (state: AppState, item: EditableMenuItem): boolean => validateMenuItem(item, Object.values(state.stations).filter(station => !station.archived).map(station => station.id), Object.values(state.categories).filter(category => !category.archived).map(category => category.id)).length === 0
@@ -70,18 +72,19 @@ export function reducer(state: AppState, event: DomainEvent): AppState {
   switch (event.type) {
     case 'SESSION_STARTED': {
       const table = state.tables[event.tableId]
-      if (!table || table.archived || openOrderExists(state, table.id)) return state
-      next.visits = { ...state.visits, [event.visitId]: { id: event.visitId, tableId: table.id, status: 'open', orderIds: [], roundIds: [], diners: [], shares: [], tipPercent: 0, payments: [] } }
+      if (!table || table.archived || tableOccupied(state, table.id)) return state
+      next.visits = { ...state.visits, [event.visitId]: { id: event.visitId, tableId: table.id, status: 'open', startedAt: event.ts, startedBy: event.actorId, orderIds: [], roundIds: [], diners: [], shares: [], tipPercent: 0, payments: [] } }
       next.openVisitByTable = { ...state.openVisitByTable, [table.id]: event.visitId }
+      next.occupiedVisitByTable = { ...state.occupiedVisitByTable, [table.id]: event.visitId }
       break
     }
     case 'ORDER_PLACED': {
       const visit = state.visits[event.visitId]
-      if (!visit || visit.status !== 'open' || visit.tableId !== event.tableId || !state.tables[event.tableId] || state.tables[event.tableId]?.archived) return state
+      if (!visit || visit.status !== 'open' || visit.payments.length || visit.tableId !== event.tableId || state.occupiedVisitByTable[event.tableId] !== visit.id || !state.tables[event.tableId] || state.tables[event.tableId]?.archived) return state
       const order: Order = { id: event.orderId, orderNo: state.nextOrderNo, visitId: visit.id, roundId: event.roundId, tableId: visit.tableId, items: structuredClone(event.items), createdAt: event.ts, actorId: event.actorId }
       next.orders = { ...state.orders, [order.id]: order }
       next.nextOrderNo = state.nextOrderNo + 1
-      next.visits = { ...state.visits, [visit.id]: { ...visit, orderIds: [...visit.orderIds, order.id], roundIds: visit.roundIds.includes(order.roundId) ? visit.roundIds : [...visit.roundIds, order.roundId] } }
+      next.visits = { ...state.visits, [visit.id]: { ...visit, diningFinishedAt: undefined, orderIds: [...visit.orderIds, order.id], roundIds: visit.roundIds.includes(order.roundId) ? visit.roundIds : [...visit.roundIds, order.roundId] } }
       break
     }
     case 'ORDER_ITEM_CANCELLED':
@@ -151,6 +154,27 @@ export function reducer(state: AppState, event: DomainEvent): AppState {
     case 'WAITER_AT_TABLE':
       if (state.help[event.tableId]) { next.help = { ...state.help }; delete next.help[event.tableId] }
       break
+    case 'MEAL_FINISHED': {
+      const visit = state.visits[event.visitId]
+      const orders = visit?.orderIds.map(id => state.orders[id]).filter((order): order is Order => Boolean(order && order.items.some(item => item.status === 'active'))) ?? []
+      if (!visit || visit.status !== 'open' || !orders.length || orders.some(order => !order.servedAt)) return state
+      next.visits = { ...state.visits, [visit.id]: { ...visit, diningFinishedAt: event.ts } }
+      break
+    }
+    case 'TABLE_CLEARED': {
+      const visit = state.visits[event.visitId]
+      if (!visit || visit.tableId !== event.tableId || state.occupiedVisitByTable[event.tableId] !== visit.id || state.help[event.tableId]) return state
+      const hasActiveItems = visit.orderIds.some(orderId => state.orders[orderId]?.items.some(item => item.status === 'active'))
+      if (visit.status !== 'closed' && hasActiveItems) return state
+      next.visits = { ...state.visits, [visit.id]: { ...visit, status: 'closed', closedAt: visit.closedAt ?? event.ts, clearedAt: event.ts } }
+      next.occupiedVisitByTable = { ...state.occupiedVisitByTable }
+      delete next.occupiedVisitByTable[event.tableId]
+      if (state.openVisitByTable[event.tableId] === visit.id) {
+        next.openVisitByTable = { ...state.openVisitByTable }
+        delete next.openVisitByTable[event.tableId]
+      }
+      break
+    }
     case 'DINERS_SET': {
       const visit = state.visits[event.visitId]
       if (!visit || visit.status !== 'open' || visit.payments.length || !event.diners.length || event.diners.some(diner => !diner.id.trim() || !diner.name.trim())) return state
@@ -181,7 +205,7 @@ export function reducer(state: AppState, event: DomainEvent): AppState {
       const status = event.type === 'SHARE_CASH_REQUESTED' ? 'cash-pending' as const : 'paid' as const
       const payment = { dinerId: event.dinerId, amount, method, status, actorId: event.actorId, ts: event.ts }
       const updated = { ...visit, ...(frozen ? { billFrozen: frozen } : {}), payments: [...visit.payments, payment] }
-      const closed = closeIfPaid(updated, shareAmounts(next, updated))
+      const closed = closeIfPaid(updated, shareAmounts(next, updated), event.ts)
       next.visits = { ...state.visits, [visit.id]: closed }
       if (closed.status === 'closed') { next.openVisitByTable = { ...state.openVisitByTable }; delete next.openVisitByTable[visit.tableId] }
       break
@@ -193,7 +217,7 @@ export function reducer(state: AppState, event: DomainEvent): AppState {
       if (!pending) return state
       const frozen = visit.billFrozen ?? { ...billForVisit(state, visit), tipPercent: visit.tipPercent, restaurantName: state.settings.restaurantName }
       const updated = { ...visit, billFrozen: frozen, payments: visit.payments.map(payment => payment === pending ? { ...payment, status: 'paid' as const, actorId: event.actorId, ts: event.ts } : payment) }
-      const closed = closeIfPaid(updated, shareAmounts(state, updated))
+      const closed = closeIfPaid(updated, shareAmounts(state, updated), event.ts)
       next.visits = { ...state.visits, [visit.id]: closed }
       if (closed.status === 'closed') { next.openVisitByTable = { ...state.openVisitByTable }; delete next.openVisitByTable[visit.tableId] }
       break
@@ -240,7 +264,7 @@ export function reducer(state: AppState, event: DomainEvent): AppState {
     case 'TABLE_REMOVED': {
       if (!acceptEdit(state, next, `table:${event.tableId}`, event)) return state
       const table = state.tables[event.tableId]
-      if (!table || openOrderExists(state, table.id)) return state
+      if (!table || tableOccupied(state, table.id)) return state
       next.tables = { ...state.tables, [table.id]: { ...table, archived: true } }
       break
     }
@@ -275,7 +299,9 @@ export function reducer(state: AppState, event: DomainEvent): AppState {
       if (!acceptEdit(state, next, `staff:${event.staff.id}`, event)) return state
       if (validateStaff(event.staff).length) return state
       const current = state.staff[event.staff.id]
-      const removingLastAdmin = current?.active && current.role === 'Admin' && event.staff.role !== 'Admin' && Object.values(state.staff).filter(person => person.active && person.role === 'Admin').length <= 1
+      if (event.staff.tenantId !== state.tenantId) return state
+      if (Object.values(state.staff).some(person => person.id !== event.staff.id && person.tenantId === state.tenantId && person.active && person.username.toLocaleLowerCase() === event.staff.username.toLocaleLowerCase())) return state
+      const removingLastAdmin = current?.active && current.role === 'Admin' && event.staff.role !== 'Admin' && Object.values(state.staff).filter(person => person.tenantId === state.tenantId && person.active && person.role === 'Admin').length <= 1
       if (removingLastAdmin) return state
       next.staff = { ...state.staff, [event.staff.id]: { ...event.staff, active: true } }
       break
@@ -283,8 +309,8 @@ export function reducer(state: AppState, event: DomainEvent): AppState {
     case 'STAFF_REMOVED': {
       if (!acceptEdit(state, next, `staff:${event.staffId}`, event)) return state
       const person = state.staff[event.staffId]
-      if (!person?.active) return state
-      if (person.role === 'Admin' && Object.values(state.staff).filter(candidate => candidate.active && candidate.role === 'Admin').length <= 1) return state
+      if (!person?.active || person.tenantId !== state.tenantId) return state
+      if (person.role === 'Admin' && Object.values(state.staff).filter(candidate => candidate.tenantId === state.tenantId && candidate.active && candidate.role === 'Admin').length <= 1) return state
       next.staff = { ...state.staff, [person.id]: { ...person, active: false } }
       break
     }

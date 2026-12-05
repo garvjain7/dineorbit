@@ -16,11 +16,11 @@ export type EditableMenuItem = {
   halfPrice?: number
 }
 export type MenuItem = EditableMenuItem & { available: boolean; archived: boolean }
-export type Table = { id: TableId; name: string; archived: boolean }
+export type Table = { id: TableId; name: string; archived: boolean; qrRef?: string }
 export type Station = { id: StationId; name: string; archived: boolean }
 export type Category = { id: string; name: string; archived: boolean }
 export type QuizQuestion = { id: string; question: string; choices: string[]; answerIndex: number }
-export type StaffAccount = { id: string; name: string; email: string; password: string; role: Role; active: boolean }
+export type StaffAccount = { id: string; username: string; name: string; email: string; password: string; role: Role; tenantId: string; tableIds: TableId[]; stationIds: StationId[]; active: boolean }
 export type Diner = { id: string; name: string }
 export type PaymentMethod = string
 export type RestaurantSettings = {
@@ -39,6 +39,7 @@ export type RestaurantSettings = {
   quizContent: QuizQuestion[]
 }
 export type SeedData = {
+  tenantId: string
   menu: EditableMenuItem[]
   tables: Omit<Table, 'archived'>[]
   stations: Omit<Station, 'archived'>[]
@@ -73,6 +74,8 @@ export type DomainEvent =
   | (EventBase & { type: 'HELP_CALLED'; tableId: TableId; kind: 'call' | 'water' | 'napkins' | 'bill' })
   | (EventBase & { type: 'WAITER_ON_WAY'; tableId: TableId; staffId: string })
   | (EventBase & { type: 'WAITER_AT_TABLE'; tableId: TableId; staffId: string })
+  | (EventBase & { type: 'MEAL_FINISHED'; visitId: string; staffId: string })
+  | (EventBase & { type: 'TABLE_CLEARED'; tableId: TableId; visitId: string })
   | (EventBase & { type: 'DINERS_SET'; visitId: string; diners: Diner[] })
   | (EventBase & { type: 'SPLIT_SET'; visitId: string; shares: { dinerId: string; weight: number }[] })
   | (EventBase & { type: 'TIP_SET'; visitId: string; percent: number })
@@ -84,7 +87,7 @@ export type DomainEvent =
   | (EventBase & { type: 'MENU_ITEM_SAVED'; item: EditableMenuItem })
   | (EventBase & { type: 'MENU_ITEM_REMOVED'; itemId: string })
   | (EventBase & { type: 'ITEM_AVAILABILITY_SET'; itemId: string; available: boolean })
-  | (EventBase & { type: 'TABLE_SAVED'; table: { id: TableId; name: string } })
+  | (EventBase & { type: 'TABLE_SAVED'; table: { id: TableId; name: string; qrRef?: string } })
   | (EventBase & { type: 'TABLE_REMOVED'; tableId: TableId })
   | (EventBase & { type: 'STATION_SAVED'; station: { id: StationId; name: string } })
   | (EventBase & { type: 'STATION_REMOVED'; stationId: StationId })

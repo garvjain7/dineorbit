@@ -37,7 +37,8 @@ function validPercent(value: number): boolean { return Number.isFinite(value) &&
 
 export function validateStaff(account: Omit<StaffAccount, 'active'>): string[] {
   const errors: string[] = []
-  if (!account.id.trim() || !account.name.trim()) errors.push('Staff id and name are required.')
+  if (!account.id.trim() || !account.name.trim() || !account.username.trim() || !account.tenantId.trim()) errors.push('Staff account details are required.')
+  if (!Array.isArray(account.tableIds) || !Array.isArray(account.stationIds)) errors.push('Staff assignments must be lists.')
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(account.email)) errors.push('Enter a valid email address.')
   if (!account.password) errors.push('Password is required for the simulated login.')
   const roles: Role[] = ['Admin', 'Manager', 'Waiter', 'Cook']

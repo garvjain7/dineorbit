@@ -3,31 +3,41 @@
 ## Purpose
 Frontend-only, event-driven demo of a dine-in restaurant platform, shown to unknown restaurant
 owners. It must show EVERY screen and function of every role. Prototype scope, professional polish.
-DineOrbit = the software ("Powered by DineOrbit"). The restaurant name is data, editable by Admin,
-and overridable once by ?r=Name. No third-party logos anywhere.
+DineOrbit = the software ("Powered by DineOrbit"). The restaurant name is data, editable in the
+future Admin controls, and overridable once by ?r=Name. No third-party logos anywhere.
 
 ## Entry and routes
-- / redirects to /t/<first table>. /t/:table opens the guest menu directly: no login, no landing
-  page, no tutorial. Unknown table shows a plain "table not found" page.
-- The guest app has a visible, unobtrusive "Staff login" option. Never forced.
-- /login: email + password, a demo-accounts panel (role, email, password, "Use"), and a Restart link.
+- / redirects to the guest menu at /t/:tableRef for the first active table's QR reference. The
+  app URL-encodes that data-backed reference; :tableRef is a route parameter, not a literal value.
+  A QR reference opens the menu but does not select the order's table or create a visit. In the
+  cart, the guest must enter and confirm the numeric table number before placing an order. The
+  guest menu opens directly: no login, no landing page, no tutorial. Unknown QR reference shows
+  a plain "table not found" page.
+- The guest app has a visible, unobtrusive "Login" option. Never forced.
+- /login: user ID + password in one shared form, a demo-accounts panel (role, user ID, password,
+  "Use"), and a Restart link. Successful login routes each role to its own home.
 - Staff routes: /staff (waiter: inbox + floor tabs), /kitchen, /manager (owner floor + strip),
-  /manager/menu, /manager/tables, /manager/settings, /manager/staff.
+  /manager/menu, /manager/tables, /manager/settings, /manager/staff. /admin is the separate Admin
+  landing route; do not redirect Admin to /manager. Admin controls are deferred to a later phase.
 
 ## Roles (simulated login: client-side, demo only, never described as secure)
 | Role | Access |
 | Guest | /t/:table, no login |
-| Admin | everything, including settings and staff accounts |
+| Admin | /admin only in this phase; Admin controls and access to other staff screens are deferred |
 | Manager | floor, strip, menu, tables, stations, void items. No settings, no staff accounts |
 | Waiter | inbox, floor, edit/cancel before send, void after send, manual order, answer help, mark served, confirm cash |
 | Cook | kitchen screen, mark ticket done, mark dish unavailable |
-One seed account per role (email + password) in data/staff.ts. Admin adds/removes staff.
-The last Admin cannot be removed or demoted. Session is per tab (sessionStorage), so tabs can hold
+One seed account per role (user ID + password) in data/staff.ts. Login uses one shared form and sends
+each role to its own home route. Admin and Manager are distinct roles and must not share a landing
+route. Admin controls will be specified and built later. The last Admin cannot be removed or
+demoted once staff controls are available. Session is per tab (sessionStorage), so tabs can hold
 different roles. A removed staff member is logged out on their next action. Forbidden page shows a
 plain message and a switch-account button.
 
 ## Scope
-IN: every screen/function above, live sync across tabs, optional guided hint, README.
+IN: every screen/function above, live sync across tabs, optional guided hint, README. The distinct
+Admin role and /admin landing route are in scope; the Admin control surface is deferred to a later
+phase and must not be substituted with the Manager route.
 OUT: backend, DB, real auth/payments/email, drag floor editor, inventory, reservations, reports,
 multi-branch, i18n, PWA, analytics.
 Prototype now: in-memory log + localStorage + BroadcastChannel; simulated payment/email/Wi-Fi/login.
@@ -56,16 +66,34 @@ Features read via selectors only. No component computes totals, timers, states o
 - Events: SESSION_STARTED, ORDER_PLACED, ORDER_ITEM_CANCELLED (before send), SENT_TO_KITCHEN,
   TICKET_DONE, ORDER_ITEM_VOIDED (after send, reason required), SERVED, ROUND_ADDED, HELP_CALLED
   {kind: call|water|napkins|bill}, WAITER_ON_WAY, WAITER_AT_TABLE, DINERS_SET, SPLIT_SET, TIP_SET,
-  SHARE_PAID, SHARE_CASH_REQUESTED, CASH_CONFIRMED, RECEIPT_EMAIL_SET, RATED,
+  SHARE_PAID, SHARE_CASH_REQUESTED, CASH_CONFIRMED, MEAL_FINISHED, TABLE_CLEARED,
+  RECEIPT_EMAIL_SET, RATED,
   MENU_ITEM_SAVED, MENU_ITEM_REMOVED, ITEM_AVAILABILITY_SET, TABLE_SAVED, TABLE_REMOVED,
   STATION_SAVED, STATION_REMOVED, SETTINGS_SAVED, RESTAURANT_RENAMED, STAFF_SAVED, STAFF_REMOVED,
   RESET.
-- A table has one open "visit": orders/rounds, diners, bill, payments. Paying all shares closes it.
-  Order numbers are sequential from a data-defined start.
+- A visit owns orders/rounds, diners, bill, and payments. A table's physical occupancy is tracked
+  separately from whether its check is open: payment closes the check, but the table stays occupied
+  until a waiter clears it. A visit with no orders (for example, a guest confirmed the table number
+  and left before placing an order) can also be cleared by a waiter. A table cannot start another visit or be removed while
+  occupied. Order numbers are sequential from a data-defined start.
 - Orders fan out to station tickets; guest "Ready" per round = all its tickets done. Order lines
   freeze name, price, prep time at ORDER_PLACED. Dishes/tables/stations are archived, never deleted.
-- Table state: FREE, ORDERING, COOKING, EATING, BILL; HELP overlays. Priority HELP > BILL >
-  COOKING/EATING/ORDERING > FREE.
+- Table view separates occupancy, service phase, and help. A guest must confirm a numeric table
+  number in the cart before SESSION_STARTED; that visit is ORDERING until an order is placed. A
+  visit started by staff for seated guests is OCCUPIED · no order. Merely opening or leaving the QR
+  menu creates no visit. Do not infer abandonment from elapsed time or expose unsent cart contents
+  to staff.
+  ORDER_PLACED creates WAITING (placed, not yet sent), SENT_TO_KITCHEN creates COOKING, all tickets
+  done creates READY, SERVED creates EATING, MEAL_FINISHED creates SITTING, a bill request or first
+  payment creates BILL, and all shares paid creates PAID. HELP is an independent overlay and can
+  coexist with any occupied service phase. TABLE_CLEARED is the only transition back to FREE.
+  Do not infer meal completion, guest departure, or table clearance from a timer. Track the entry
+  time for occupancy and each service phase separately; durations are indicators only. If a guest
+  confirms a table number and leaves without ordering, keep that visit in ORDERING until a waiter
+  verifies and clears it. Scanning and leaving before table confirmation creates no floor state.
+  State labels are role-specific: guests see their own order flow,
+  all active waiters see and can serve every table; optional table responsibility never restricts
+  floor or inbox visibility. Managers see the full floor, and cooks see their station tickets.
 - Money: integer minor units; settings.currency {code, locale, decimals}; owner inputs major
   units; format with Intl; split remainder goes to the first payer.
 - Time: one shared ticker; timers = clock.now − startedAt. settings.demo.speed (default 12x) with a
@@ -98,24 +126,27 @@ Tests must use varied fixtures (e.g. 12 tables, 2 stations, USD), never assume T
 | Dish saved/price changed | Guest menu, open dish sheets, cart totals (live). NOT placed orders |
 | Dish unavailable | Menu button disabled, cart line blocked, manual order blocked. Existing tickets continue |
 | Dish archived | Hidden from menus; history and bills intact |
-| Table added/renamed | Floor views, /t/:n valid, simulator targets. Removing a table with an open visit is blocked |
+| Table added/renamed | Floor views, data-backed QR route, simulator targets. Removing an occupied table is blocked |
 | Station added/renamed | Dish form options, kitchen columns. Removal blocked until dishes are reassigned |
 | Tax/service/tip/currency/payment methods changed | Unpaid bills recompute live; frozen after first payment |
 | Restaurant renamed | All headers. Receipts keep the name at payment time |
 | Staff saved/removed | Login accounts; removed user logged out; past actor names stay |
-| Menu opened on a free table | SESSION_STARTED, floor ORDERING |
-| Order placed | Waiter inbox, floor, owner order count, rewards |
+| QR menu opened | Menu appears; no visit or occupancy timer starts |
+| Guest confirms table number in cart | SESSION_STARTED; floor ORDERING and occupancy timer start |
+| Order placed | Waiter inbox, floor WAITING, owner order count, rewards; waiting timer starts |
 | Item cancelled (before send) | Order total, waiter card |
-| Sent to kitchen | Tickets per station, timers start, guest Cooking, ETA |
+| Sent to kitchen | Tickets per station, kitchen timers start, guest Cooking, floor COOKING, ETA |
 | Item voided (after send) | Kitchen ticket struck through, removed from bill, reason logged |
-| Ticket done | Guest progress; all done → guest Ready, waiter "ready to serve" |
-| Served | Floor EATING, dessert prompt, payment enabled |
+| Ticket done | Guest progress; all done → guest Ready and floor READY |
+| Served | Floor EATING; dining timer starts, dessert prompt, payment enabled |
+| Meal finished | Waiter marks guests done eating; floor SITTING while occupancy remains |
 | Round added | New tickets, total, bill |
 | Help called | Floor HELP, waiter alert, owner "needs help". ON_WAY → guest message; AT_TABLE clears |
 | Diners/split set | Shares recompute, only before first payment |
 | Share paid (card/UPI) | Visit paid amount |
 | Cash chosen | Pending until waiter CASH_CONFIRMED |
-| All shares paid | Visit closes, receipt, floor FREE, owner sales, rating prompt |
+| All shares paid | Check closes, receipt, floor PAID · occupied, owner sales, rating prompt |
+| Table cleared | Waiter confirms guests have left and table is ready; occupancy ends and floor FREE |
 | Rated | Stored on the visit; shown on waiter closed list and owner table detail |
 | Reset | Seed restored, all tabs notified |
 
@@ -172,4 +203,5 @@ safe-area, 44px targets, no hover dependence, reduced-motion respected, AA contr
   walkthrough, and honest limits.
 
 ## Workflow
-Never edit AGENTS.md, the DESIGN.md palette or reference/. SCOPE.md may be extended only as told.
+Do not edit the DESIGN.md palette or reference/. Update AGENTS.md only when the user explicitly
+requests an instruction change. SCOPE.md may be extended only as told.

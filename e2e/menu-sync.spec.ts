@@ -1,13 +1,17 @@
 import { expect, test } from '@playwright/test'
 
-test('manager edits sync to a guest and placed orders keep their price', async ({ browser }) => {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
-  try {
+test.use({ viewport: { width: 1440, height: 900 } })
+
+test('manager edits sync to a guest and placed orders keep their price', async ({ context }) => {
     const manager = await context.newPage()
     const guest = await context.newPage()
-    await Promise.all([manager.goto('/?role=owner'), guest.goto('/')])
+    await Promise.all([manager.goto('/login'), guest.goto('/')])
+    await manager.getByLabel('User ID').fill('admin')
+    await manager.getByLabel('Password').fill('admin-demo')
+    await manager.getByRole('button', { name: 'Sign in' }).click()
+    await manager.goto('/manager/menu')
 
-    const itemRow = manager.locator('.owner-dish').filter({ hasNot: manager.getByText('Archived') }).first()
+    const itemRow = manager.locator('.owner-dish').filter({ hasText: 'Available' }).first()
     const itemName = (await itemRow.locator('h3').innerText()).trim()
     const guestRow = guest.locator('.guest-dish').filter({ hasText: itemName })
     await expect(guestRow).toBeVisible()
@@ -35,6 +39,7 @@ test('manager edits sync to a guest and placed orders keep their price', async (
     const newRow = guest.locator('.guest-dish').filter({ hasText: name })
     await expect(newRow.getByRole('button', { name: `Add ${name}` })).toBeEnabled({ timeout: 1000 })
     await newRow.getByRole('button', { name: `Add ${name}` }).click()
+    await guest.getByRole('button', { name: 'Review order' }).click()
     await guest.getByRole('button', { name: 'Place order' }).click()
     const ticketColumn = manager.locator('.station-column').filter({ has: manager.getByRole('heading', { name: await manager.getByTestId('new-dish-station').locator('option:checked').innerText() }) })
     await expect(ticketColumn).toContainText(name, { timeout: 2000 })
@@ -43,10 +48,7 @@ test('manager edits sync to a guest and placed orders keep their price', async (
     const frozenBill = await bill.innerText()
     await manager.getByTestId('new-dish-name').fill('')
     const newOwnerRow = manager.locator('.owner-dish').filter({ hasText: name })
-    await newOwnerRow.locator('input[type="number"]').first().fill('3')
+    await newOwnerRow.getByTestId('menu-price').fill('3')
     await newOwnerRow.getByRole('button', { name: 'Save price' }).click()
     await expect(bill).toHaveText(frozenBill)
-  } finally {
-    await context.close()
-  }
 })
