@@ -5,9 +5,13 @@ test.use({ viewport: { width: 1440, height: 900 } })
 test('manager edits sync to a guest and placed orders keep their price', async ({ context }) => {
     const manager = await context.newPage()
     const guest = await context.newPage()
-    await Promise.all([manager.goto('/login'), guest.goto('/')])
-    await manager.getByLabel('User ID').fill('admin')
-    await manager.getByLabel('Password').fill('admin-demo')
+    await guest.route('**/api/guest-otp', async route => {
+        const body = route.request().postDataJSON() as { action?: string }
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body.action === 'send' ? { challengeId: 'e2e-menu-sync' } : { verified: true }) })
+    })
+    await Promise.all([manager.goto('/login'), guest.goto('/menu')])
+    await manager.getByLabel('User ID').fill('manager')
+    await manager.getByLabel('Password').fill('manager-demo')
     await manager.getByRole('button', { name: 'Sign in' }).click()
     await manager.goto('/manager/menu')
 
@@ -40,7 +44,14 @@ test('manager edits sync to a guest and placed orders keep their price', async (
     await expect(newRow.getByRole('button', { name: `Add ${name}` })).toBeEnabled({ timeout: 1000 })
     await newRow.getByRole('button', { name: `Add ${name}` }).click()
     await guest.getByRole('button', { name: 'Review order' }).click()
+    await guest.getByLabel('Enter your table number').fill('1')
+    await guest.getByRole('button', { name: 'Confirm table number' }).click()
     await guest.getByRole('button', { name: 'Place order' }).click()
+    await guest.getByLabel('Email', { exact: true }).fill('menu-sync@example.test')
+    await guest.getByLabel('Mobile number').fill('9876543210')
+    await guest.getByRole('button', { name: 'Verify email via OTP' }).click()
+    await guest.getByLabel('OTP digit 1 of 6').fill('123456')
+    await guest.getByRole('button', { name: 'Verify OTP and place order' }).click()
     const ticketColumn = manager.locator('.station-column').filter({ has: manager.getByRole('heading', { name: await manager.getByTestId('new-dish-station').locator('option:checked').innerText() }) })
     await expect(ticketColumn).toContainText(name, { timeout: 2000 })
 

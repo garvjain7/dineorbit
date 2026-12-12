@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DomainEvent, OrderLineSnapshot, SeedData } from '../src/core/events'
 import { initialState, reducer, replay } from '../src/core/reducer'
-import { selectTableState, ticketsByStation } from '../src/core/selectors'
+import { selectTablePhase, selectTableState, ticketsByStation } from '../src/core/selectors'
 import { calculateBill, splitAmount, subtotal, tipAmount } from '../src/core/money'
 import { seedData } from '../src/data/seed'
 
@@ -49,14 +49,15 @@ describe('event reducer and selectors', () => {
     const help = reducer(sent, event('HELP_CALLED', 'help', 4, { tableId, kind: 'call' }))
     expect(selectTableState(tableId, help)).toBe('HELP')
     const bill = reducer(help, event('HELP_CALLED', 'bill', 5, { tableId, kind: 'bill' }))
-    expect(selectTableState(tableId, bill)).toBe('BILL')
+    expect(selectTableState(tableId, bill)).toBe('HELP')
+    expect(selectTablePhase(tableId, bill)).toBe('BILL')
   })
 
   it('restores the supplied seed after reset', () => {
     const state = startedState().state
     const reset = reducer(state, event('RESET', 'reset', 99, {}))
     expect(reset.tables).toEqual(initialState(fixture).tables)
-    expect(reset.appliedIds).toEqual(['reset'])
+    expect(reset.appliedIds).toEqual(new Set(['reset']))
   })
 
   it('uses deterministic last-write-wins for concurrent menu edits', () => {

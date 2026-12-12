@@ -419,7 +419,7 @@ export function GuestMenu() {
     </section>}
 
     {activeStage === 'placed' && confirmation && <section className="placed-screen waiting-screen" aria-labelledby="placed-title" aria-live="polite">
-      <p className="eyebrow">Order confirmed · {confirmation.restaurantName}</p><h2 id="placed-title">Your order is {orderStatus?.label === 'Ready' ? 'ready' : 'being prepared'}</h2>
+      <p className="eyebrow">Order confirmed · {confirmation.restaurantName}</p><h2 id="placed-title">{orderStatus?.label === 'Eating' ? 'Enjoy your meal' : orderStatus?.label === 'Ready' ? 'Your food is ready' : 'Your order is being prepared'}</h2>
       <div className="waiting-status" role="status"><span className="status-dot" aria-hidden="true" /><div><strong>{orderStatus?.label ?? 'Ordered'}</strong><p>{orderStatus?.detail ?? 'Your order is with the team.'}</p></div></div>
       {orderStatus && <div className={`waiting-timer${orderStatus.preparedAt ? ' is-stopped' : ''}`} aria-label={`${orderStatus.preparedAt ? 'Preparation took' : 'Time waiting'} ${orderStatus.elapsedLabel}`}><span>{orderStatus.preparedAt ? 'Prepared in' : 'Time waiting'}</span><strong>{orderStatus.elapsedLabel}</strong><small>{orderStatus.preparedAt ? 'Timer stopped when the kitchen marked it ready.' : 'Timer started when you placed this order.'}</small></div>}
       <div className="placed-summary"><div><span>Table</span><strong>{confirmation.tableName}</strong></div><div><span>Order</span><strong>#{confirmation.orderNumber}</strong></div><div><span>Items</span><strong>{confirmation.itemCount}</strong></div><div><span>Order total</span><strong data-testid="frozen-bill">{formatMoney(confirmation.total, confirmation.currency)}</strong></div></div>
@@ -434,6 +434,8 @@ export function GuestMenu() {
           <button type="button" className="waiting-bill-action" onClick={openBill}><span>Request bill</span><small>View the bill now</small></button>
         </div>
       </section>
+      {guestVisitActive && !guestBill?.paid && <button type="button" className="quiet-button" onClick={() => { setCartLines([]); setStage('menu') }}>Add to your order</button>}
+      {!guestVisitActive && <button type="button" className="primary-button" onClick={() => { try { sessionStorage.removeItem(GUEST_ORDER_SESSION_KEY) } catch { /* Ignore unavailable session storage. */ } setOrderId(undefined); setVisitId(undefined); setSessionTableId(undefined); setTableNumber(''); setCartLines([]); setStage('menu') }}>Start another visit</button>}
     </section>}
 
     {activeStage === 'help' && <section className="help-screen" aria-labelledby="help-title">

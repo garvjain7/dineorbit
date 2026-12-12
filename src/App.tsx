@@ -40,7 +40,7 @@ export function App() {
       return <Navigate to="/login" replace />
     }
     if (!roleCan(account.role, pathname)) {
-      const requestedView = pathname === '/kitchen' ? 'kitchen' : pathname === '/manager/menu' ? 'manager' : pathname === '/manager/tables' ? 'tables' : pathname === '/manager/settings' ? 'settings' : pathname === '/manager/staff' ? 'staff' : pathname.endsWith('/floor') ? 'waiter' : 'manager'
+      const requestedView = pathname === '/kitchen' ? 'kitchen' : pathname === '/manager/menu' ? 'manager' : pathname === '/manager/tables' ? 'tables' : pathname === '/manager/stations' ? 'stations' : pathname === '/manager/settings' ? 'settings' : pathname === '/manager/staff' ? 'staff' : pathname.endsWith('/floor') ? 'waiter' : 'manager'
       return <StaffWorkspace view={requestedView} />
     }
     if (pathname === '/staff') return <StaffWorkspace view="waiter" />
@@ -48,6 +48,7 @@ export function App() {
     if (pathname === '/kitchen') return <StaffWorkspace view="kitchen" />
     if (pathname === '/manager/menu') return <OwnerPanel />
     if (pathname === '/manager/tables') return <StaffWorkspace view="tables" />
+    if (pathname === '/manager/stations') return <StaffWorkspace view="stations" />
     if (pathname === '/manager/settings') return <StaffWorkspace view="settings" />
     if (pathname === '/manager/staff') return <StaffWorkspace view="staff" />
     return <StaffWorkspace view="manager" />

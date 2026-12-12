@@ -16,7 +16,8 @@ export class AmbientSimulator {
   tick(): void {
     const state = this.read()
     if (this.paused || !state.settings.demo.ambientEnabled) return
-    const tables = selectActiveTables(state)
+    if (Object.values(state.visits).some(visit => visit.status === 'open' && visit.startedBy === 'simulator')) return
+    const tables = selectActiveTables(state).filter(table => !state.occupiedVisitByTable[table.id])
     const items = selectMenuItems(state).filter(item => item.available && !state.stations[item.stationId]?.archived)
     if (!tables.length || !items.length) return
     const table = tables[this.cursor % tables.length]
@@ -30,7 +31,7 @@ export class AmbientSimulator {
     const state = this.read()
     const table = state.tables[tableId]
     const item = itemId ? state.menu[itemId] : selectMenuItems(state).find(candidate => candidate.available && !state.stations[candidate.stationId]?.archived)
-    if (!table || table.archived || !item || item.archived || !item.available || state.stations[item.stationId]?.archived) return false
+    if (!table || table.archived || state.occupiedVisitByTable[tableId] || !item || item.archived || !item.available || state.stations[item.stationId]?.archived) return false
     const orderNo = state.nextOrderNo
     const visit = selectVisitForTable(state, tableId)
     const serial = `${orderNo}:${tableId}:${item.id}`

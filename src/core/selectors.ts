@@ -95,7 +95,7 @@ export const selectFloorForStaff = (state: AppState, staffId: string | undefined
     help: helpView,
     orders: orders.map(order => ({
       orderNumber: order.orderNo,
-      statusLabel: order.servedAt ? 'Served' : !order.sentAt ? 'New' : selectOrderReady(state, order.id) ? 'Ready to serve' : 'Cooking',
+      statusLabel: order.servedAt ? 'Served' : !order.sentAt ? 'New' : selectOrderReady(state, order.id) ? 'Ready to serve' : (() => { const tickets = Object.values(state.ticketsByStation).flat().filter(ticket => ticket.orderId === order.id); const ready = tickets.filter(ticket => ticket.doneAt).length; return ready ? `${ready} of ${tickets.length} stations ready` : 'Cooking' })(),
       itemCount: order.items.filter(item => item.status === 'active').reduce((sum, item) => sum + item.quantity, 0),
       items: order.items.filter(item => item.status === 'active').map(item => `${item.quantity} × ${item.name}`),
     })),
@@ -168,7 +168,9 @@ export const selectManagerSummary = (state: AppState, staffId: string | undefine
   const orders = selectOrdersForStaff(state, staffId)
   const floor = selectFloorForStaff(state, staffId)
   const sales = Object.values(state.visits).reduce((sum, visit) => sum + (visit.billFrozen?.total ?? (visit.status === 'open' ? selectVisitBill(state, visit.id)?.total ?? 0 : 0)), 0)
-  return { orders: orders.length, sales, currency: state.settings.currency, floor: floor.map(({ table, status }) => ({ key: table.id, name: table.name, status })) }
+  const ratings = Object.values(state.visits).filter(visit => visit.rated !== undefined).map(visit => ({ tableName: state.tables[visit.tableId]?.name ?? '', stars: visit.rated!, ratedAt: visit.closedAt ?? visit.diningFinishedAt ?? visit.startedAt }))
+    .sort((left, right) => right.ratedAt - left.ratedAt)
+  return { orders: orders.length, sales, currency: state.settings.currency, floor: floor.map(({ table, status }) => ({ key: table.id, name: table.name, status })), ratings }
 }
 export const selectKitchenForStaff = (state: AppState, staffId: string | undefined, now = Date.now()) => {
   const scopedTickets = selectTicketsForStaff(state, staffId)
@@ -180,15 +182,15 @@ export const selectKitchenForStaff = (state: AppState, staffId: string | undefin
     const order = state.orders[ticket.orderId]
     const elapsedMs = (ticket.doneAt ?? now) - ticket.startedAt
     const done = Boolean(ticket.doneAt)
-    const late = !done && elapsedMs >= state.settings.kitchen.lateMin * 60_000
-    const warning = !done && !late && elapsedMs >= state.settings.kitchen.warnMin * 60_000
+    const late = !done && elapsedMs * state.settings.demo.speed >= state.settings.kitchen.lateMin * 60_000
+    const warning = !done && !late && elapsedMs * state.settings.demo.speed >= state.settings.kitchen.warnMin * 60_000
     return {
       key: ticket.id, tableName: state.tables[ticket.tableId]?.name ?? '', orderNumber: order?.orderNo,
       done, elapsedLabel: formatElapsed(elapsedMs), urgency: done ? 'ready' as const : late ? 'late' as const : warning ? 'warning' as const : 'normal' as const,
       urgencyLabel: done ? 'Ready' : late ? 'Running late' : warning ? 'Needs attention' : 'In preparation',
-      items: ticket.itemIds.map(itemId => order?.items.find(item => item.id === itemId)).filter((item): item is NonNullable<typeof item> => Boolean(item)).map(item => `${item.quantity} × ${item.name}`),
+      items: ticket.itemIds.map(itemId => order?.items.find(item => item.id === itemId && item.status === 'active')).filter((item): item is NonNullable<typeof item> => Boolean(item)).map(item => ({ id: item.id, itemId: item.itemId, label: `${item.quantity} × ${item.name}`, available: Boolean(state.menu[item.itemId]?.available) })),
     }
-  }) }))
+  }).filter(ticket => ticket.items.length > 0) }))
 }
 export type GuestMenuView = {
   table?: { id: string; name: string }
@@ -215,15 +217,18 @@ export function selectGuestOrderConfirmation(state: AppState, orderId: string | 
   const order = orderId ? state.orders[orderId] : undefined
   if (!order) return undefined
   const visit = state.visits[order.visitId]
-  return { orderNumber: order.orderNo, tableId: order.tableId, tableName: state.tables[order.tableId]?.name ?? '', restaurantName: selectRestaurantName(state), total: selectVisitBill(state, order.visitId)?.total ?? 0, currency: state.settings.currency, items: order.items, itemCount: order.items.reduce((sum, item) => sum + item.quantity, 0), visitId: visit?.id }
+  return { orderNumber: order.orderNo, tableId: order.tableId, tableName: state.tables[order.tableId]?.name ?? '', restaurantName: selectRestaurantName(state), total: selectVisitBill(state, order.visitId)?.total ?? 0, currency: state.settings.currency, items: order.items, itemCount: order.items.filter(item => item.status === 'active').reduce((sum, item) => sum + item.quantity, 0), visitId: visit?.id }
 }
-export function selectGuestOrderStatus(state: AppState, orderId: string | undefined, now = Date.now()): { label: 'Ordered' | 'Cooking' | 'Ready'; detail: string; placedAt: number; preparedAt?: number; elapsedLabel: string } | undefined {
+export function selectGuestOrderStatus(state: AppState, orderId: string | undefined, now = Date.now()): { label: 'Ordered' | 'Cooking' | 'Ready' | 'Eating'; detail: string; placedAt: number; preparedAt?: number; elapsedLabel: string } | undefined {
   const order = orderId ? state.orders[orderId] : undefined
   if (!order) return undefined
   if (!order.sentAt) return { label: 'Ordered', detail: 'Your order is with the team and will be sent to the kitchen shortly.', placedAt: order.createdAt, elapsedLabel: formatElapsed(now - order.createdAt) }
   const tickets = Object.values(state.ticketsByStation).flat().filter(ticket => ticket.orderId === order.id)
   const preparedAt = tickets.length && tickets.every(ticket => ticket.doneAt) ? Math.max(...tickets.map(ticket => ticket.doneAt ?? order.createdAt)) : undefined
+  if (preparedAt && order.servedAt) return { label: 'Eating', detail: 'Your order has been served. Enjoy your meal.', placedAt: order.createdAt, preparedAt, elapsedLabel: formatElapsed(preparedAt - order.createdAt) }
   if (preparedAt) return { label: 'Ready', detail: 'The kitchen has finished your order.', placedAt: order.createdAt, preparedAt, elapsedLabel: formatElapsed(preparedAt - order.createdAt) }
+  const readyTickets = tickets.filter(ticket => ticket.doneAt).length
+  if (readyTickets > 0) return { label: 'Cooking', detail: `${readyTickets} of ${tickets.length} kitchen ${tickets.length === 1 ? 'station is' : 'stations are'} ready. Your order is still being prepared.`, placedAt: order.createdAt, elapsedLabel: formatElapsed(now - order.createdAt) }
   return { label: 'Cooking', detail: 'The kitchen is preparing your order.', placedAt: order.createdAt, elapsedLabel: formatElapsed(now - order.createdAt) }
 }
 export function selectGuestHelp(state: AppState, tableId: string | undefined) {
@@ -254,15 +259,29 @@ export function selectEventAnnouncement(state: AppState, event: DomainEvent, rol
     const order = orderFor(event.orderId)
     if (!order) return undefined
     if (role === 'Guest' && order.tableId === guestTableId) return 'Your order is now being prepared.'
-    if (role === 'Cook' || role === 'Admin' || role === 'Manager') return `New kitchen ticket for ${tableName(order.tableId)}.`
+    if (role === 'Cook') {
+      const cook = selectStaffById(state, staffId)
+      const hasAssignedTicket = Object.values(state.ticketsByStation).some(tickets => tickets.some(ticket => ticket.orderId === order.id && cook?.stationIds.includes(ticket.stationId)))
+      if (hasAssignedTicket) return `New kitchen ticket for ${tableName(order.tableId)}.`
+    }
+    if (role === 'Admin' || role === 'Manager') return `New kitchen ticket for ${tableName(order.tableId)}.`
     return undefined
   }
   if (event.type === 'TICKET_DONE') {
     const ticket = Object.values(state.ticketsByStation).flat().find(item => item.id === event.ticketId)
     const order = ticket ? orderFor(ticket.orderId) : undefined
-    if (!ticket || !order || !selectOrderReady(state, order.id)) return undefined
-    if (role === 'Guest' && order.tableId === guestTableId) return 'Your order is ready.'
+    if (!ticket || !order) return undefined
+    const ready = selectOrderReady(state, order.id)
+    if (role === 'Guest' && order.tableId === guestTableId) {
+      if (ready) return 'Your order is ready.'
+      const orderTickets = Object.values(state.ticketsByStation).flat().filter(item => item.orderId === order.id)
+      return `${orderTickets.filter(item => item.doneAt).length} of ${orderTickets.length} kitchen stations are ready. Your order is still being prepared.`
+    }
+    if (!ready) {
+      return role === 'Cook' && selectStaffById(state, staffId)?.stationIds.includes(ticket.stationId) ? `Your station ticket for ${tableName(order.tableId)} is ready.` : undefined
+    }
     if ((role === 'Waiter' && canSeeTable(order.tableId)) || role === 'Admin' || role === 'Manager') return `Order for ${tableName(order.tableId)} is ready to serve.`
+    if (role === 'Cook' && selectStaffById(state, staffId)?.stationIds.includes(ticket.stationId)) return 'Your station ticket is ready.'
     return undefined
   }
   if (event.type === 'SERVED') {
@@ -274,6 +293,33 @@ export function selectEventAnnouncement(state: AppState, event: DomainEvent, rol
   }
   if (event.type === 'WAITER_ON_WAY') return role === 'Guest' && event.tableId === guestTableId ? 'A staff member is on the way.' : undefined
   if (event.type === 'WAITER_AT_TABLE') return role === 'Guest' && event.tableId === guestTableId ? 'Your service request was attended.' : undefined
+  if (event.type === 'ORDER_ITEM_CANCELLED' || event.type === 'ORDER_ITEM_VOIDED') {
+    const order = orderFor(event.orderId)
+    if (!order) return undefined
+    if (role === 'Cook' && !Object.values(state.ticketsByStation).some(tickets => tickets.some(ticket => ticket.orderId === order.id && selectStaffById(state, staffId)?.stationIds.includes(ticket.stationId)))) return undefined
+    if (role === 'Guest' && order.tableId === guestTableId) return 'An item was removed from your order. Your bill has been updated.'
+    if ((role === 'Waiter' && canSeeTable(order.tableId)) || role === 'Manager' || role === 'Admin' || role === 'Cook') return `An item for ${tableName(order.tableId)} was ${event.type === 'ORDER_ITEM_VOIDED' ? 'voided' : 'cancelled'}.`
+  }
+  if (event.type === 'SHARE_CASH_REQUESTED') return role === 'Waiter' || role === 'Manager' || role === 'Admin' ? `Cash payment requested for ${tableName(state.visits[event.visitId]?.tableId ?? '')}.` : undefined
+  if (event.type === 'SHARE_PAID') {
+    const tableId = state.visits[event.visitId]?.tableId
+    if ((role === 'Waiter' && tableId && canSeeTable(tableId)) || role === 'Manager' || role === 'Admin') return state.visits[event.visitId]?.status === 'closed' ? `The bill is fully paid at ${tableName(tableId ?? '')}.` : `A bill share was paid at ${tableName(tableId ?? '')}.`
+    return role === 'Guest' && tableId === guestTableId ? 'Your share was paid in this demo.' : undefined
+  }
+  if (event.type === 'CASH_CONFIRMED') {
+    const tableId = state.visits[event.visitId]?.tableId
+    if ((role === 'Waiter' && tableId && canSeeTable(tableId)) || role === 'Manager' || role === 'Admin') return state.visits[event.visitId]?.status === 'closed' ? `The bill is fully paid at ${tableName(tableId ?? '')}.` : `Cash payment confirmed at ${tableName(tableId ?? '')}.`
+    return role === 'Guest' && tableId === guestTableId ? 'Your cash payment was confirmed.' : undefined
+  }
+  if (event.type === 'MEAL_FINISHED') {
+    const tableId = state.visits[event.visitId]?.tableId
+    return role === 'Guest' && tableId === guestTableId ? 'Enjoyed your meal? You can request the bill whenever you’re ready.' : (role === 'Waiter' && tableId && canSeeTable(tableId)) || role === 'Manager' || role === 'Admin' ? `Meal finished at ${tableName(tableId ?? '')}.` : undefined
+  }
+  if (event.type === 'TABLE_CLEARED') return role === 'Waiter' && canSeeTable(event.tableId) || role === 'Manager' || role === 'Admin' ? `${tableName(event.tableId)} is clear and ready for the next guests.` : undefined
+  if (event.type === 'RATED') {
+    const tableId = state.visits[event.visitId]?.tableId
+    return (role === 'Waiter' && tableId && canSeeTable(tableId)) || role === 'Manager' || role === 'Admin' ? `A guest rated ${tableName(tableId ?? '')} ${event.stars} out of 5.` : undefined
+  }
   return undefined
 }
 
@@ -284,12 +330,22 @@ export const selectVisitForTable = (state: AppState, tableId: string): Visit | u
   const visitId = state.occupiedVisitByTable[tableId]
   return visitId ? state.visits[visitId] : undefined
 }
-export const selectOpenVisitId = (state: AppState, tableId: string | undefined): string | undefined => tableId ? state.openVisitByTable[tableId] : undefined
+export const selectOpenVisitId = (state: AppState, tableId: string | undefined): string | undefined => {
+  if (!tableId) return undefined
+  const visitId = state.openVisitByTable[tableId]
+  const visit = visitId ? state.visits[visitId] : undefined
+  return visit?.startedBy === 'simulator' ? undefined : visitId
+}
 export const ticketsByStation = (state: AppState): Record<string, Ticket[]> => state.ticketsByStation
 
 export function selectKitchenColumns(state: AppState): KitchenColumn[] {
   const ids = new Set([...Object.keys(state.stations), ...Object.keys(state.ticketsByStation)])
   return [...ids].map(id => ({ id, name: state.stations[id]?.name ?? id, archived: state.stations[id]?.archived ?? true, tickets: state.ticketsByStation[id] ?? [] }))
+}
+
+export function selectRatingsForManager(state: AppState) {
+  return Object.values(state.visits).filter(visit => visit.rated !== undefined).map(visit => ({ tableName: state.tables[visit.tableId]?.name ?? '', stars: visit.rated!, ratedAt: visit.closedAt ?? visit.diningFinishedAt ?? visit.startedAt }))
+    .sort((left, right) => right.ratedAt - left.ratedAt)
 }
 
 export function selectOwnerManagement(state: AppState) {

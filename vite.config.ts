@@ -31,7 +31,7 @@ function demoEmailDevApi(): Plugin {
       })
       }
       registerRoute('/api/guest-otp', (method, body, clientKey) => handleGuestOtp(method, body, clientKey))
-      registerRoute('/api/guest-bill', (method, body) => handleGuestBillEmail(method, body))
+      registerRoute('/api/guest-bill', (method, body, clientKey) => handleGuestBillEmail(method, body, clientKey))
     },
   }
 }

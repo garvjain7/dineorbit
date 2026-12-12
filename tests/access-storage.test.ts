@@ -50,4 +50,36 @@ describe('event storage', () => {
     expect(store.isMemoryOnly()).toBe(true)
     expect(store.read().map(item => item.id)).toEqual(['still-works'])
   })
+
+  it('hydrates persisted keys once instead of rescanning all keys per append', () => {
+    let lengthReads = 0
+    const storage = new MemoryStorage()
+    const counted: Storage = {
+      get length() { lengthReads += 1; return storage.length },
+      clear: () => storage.clear(), getItem: key => storage.getItem(key), key: index => storage.key(index),
+      removeItem: key => storage.removeItem(key), setItem: (key, value) => storage.setItem(key, value),
+    }
+    const store = createEventStore(counted)
+    for (let index = 0; index < 30; index += 1) store.append({ id: `event-${index}`, ts: index, actorId: 'test', type: 'RESET' })
+    expect(lengthReads).toBe(1)
+    expect(store.read()).toHaveLength(30)
+  })
+
+  it('does not sort and return the whole event log for every append', () => {
+    const store = createEventStore(new MemoryStorage())
+    const first: DomainEvent = { id: 'first', ts: 1, actorId: 'test', type: 'RESET' }
+    const second: DomainEvent = { id: 'second', ts: 2, actorId: 'test', type: 'RESET' }
+    expect(store.append(first)).toBeUndefined()
+    expect(store.append(second)).toBeUndefined()
+    expect(store.read().map(event => event.id)).toEqual(['first', 'second'])
+  })
+
+  it('keeps ambient events memory-only so a newly opened tab does not hydrate them', () => {
+    const storage = new MemoryStorage()
+    const activeTab = createEventStore(storage)
+    const ambient: DomainEvent = { id: 'ambient-only', ts: 1, actorId: 'simulator', type: 'SESSION_STARTED', tableId: 'table-demo', visitId: 'ambient-visit' }
+    activeTab.append(ambient, { persist: false })
+    expect(activeTab.read()).toEqual([ambient])
+    expect(createEventStore(storage).read()).toEqual([])
+  })
 })

@@ -4,7 +4,7 @@ export const EVENT_KEY_PREFIX = 'dineorbit:event:v2:'
 export type AppendOptions = { persist?: boolean }
 export interface EventStore {
   read(): DomainEvent[]
-  append(event: DomainEvent, options?: AppendOptions): DomainEvent[]
+  append(event: DomainEvent, options?: AppendOptions): void
   clear(): void
   subscribe(listener: (event: DomainEvent) => void): () => void
   isMemoryOnly(): boolean
@@ -22,10 +22,12 @@ export function createEventStore(storage?: Storage, channel?: BroadcastChannel):
   }
   const targetChannel = channel ?? (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('dineorbit:events:v2') : undefined)
   const memory = new Map<string, DomainEvent>()
+  let hydrated = false
   const listeners = new Set<(event: DomainEvent) => void>()
   const notify = (event: DomainEvent) => listeners.forEach(listener => listener(event))
-  const scan = (): DomainEvent[] => {
-    const events = new Map(memory)
+  const hydrate = (): void => {
+    if (hydrated) return
+    hydrated = true
     if (!memoryOnly) {
       try {
         for (let index = 0; index < (targetStorage?.length ?? 0); index += 1) {
@@ -33,13 +35,13 @@ export function createEventStore(storage?: Storage, channel?: BroadcastChannel):
           if (!key?.startsWith(EVENT_KEY_PREFIX)) continue
           try {
             const event = JSON.parse(targetStorage?.getItem(key) ?? 'null') as DomainEvent | null
-            if (event?.id) events.set(event.id, event)
+            if (event?.id) memory.set(event.id, event)
           } catch { /* Ignore one malformed event and keep hydrating. */ }
         }
       } catch { memoryOnly = true }
     }
-    return sortEvents([...events.values()])
   }
+  const scan = (): DomainEvent[] => { hydrate(); return sortEvents([...memory.values()]) }
   const persist = (event: DomainEvent): void => {
     memory.set(event.id, event)
     if (memoryOnly) return
@@ -70,21 +72,23 @@ export function createEventStore(storage?: Storage, channel?: BroadcastChannel):
     if (!event.key?.startsWith(EVENT_KEY_PREFIX) || !event.newValue) return
     try {
       const item = JSON.parse(event.newValue) as DomainEvent
+      hydrate()
       if (!memory.has(item.id)) { memory.set(item.id, item); notify(item) }
     } catch { /* Malformed external writes do not block the app. */ }
   })
   return {
     read: scan,
     append(event, options = {}) {
-      if (scan().some(item => item.id === event.id)) return scan()
+      hydrate()
+      if (memory.has(event.id)) return
       if (options.persist !== false) persist(event)
       else memory.set(event.id, event)
       targetChannel?.postMessage({ event, persist: options.persist !== false })
       notify(event)
-      return scan()
     },
     clear() {
       clearStorage()
+      hydrated = true
       const reset: DomainEvent = { id: `reset:${Date.now()}`, ts: Date.now(), actorId: 'system', type: 'RESET' }
       targetChannel?.postMessage({ event: reset, persist: false })
       notify(reset)

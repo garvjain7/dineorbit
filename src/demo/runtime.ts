@@ -25,7 +25,14 @@ export function startDemoRuntime(): void {
       }
       const updated = useDineOrbitStore.getState().domain
       if (updated.settings.demo.autopilot) for (const order of Object.values(updated.orders)) {
-        const tickets = Object.values(updated.ticketsByStation).flat().filter(ticket => ticket.orderId === order.id)
+        if (!order.sentAt && now - order.createdAt >= 3000 / updated.settings.demo.speed) {
+          const waiter = Object.values(updated.staff).find(person => person.active && person.role === 'Waiter')
+          emit({ id: `auto:send:${order.id}`, ts: now, actorId: waiter?.id ?? 'system', type: 'SENT_TO_KITCHEN', orderId: order.id })
+        }
+      }
+      const latest = useDineOrbitStore.getState().domain
+      if (latest.settings.demo.autopilot) for (const order of Object.values(latest.orders)) {
+        const tickets = Object.values(latest.ticketsByStation).flat().filter(ticket => ticket.orderId === order.id)
         if (order.sentAt && !order.servedAt && tickets.length && tickets.every(ticket => ticket.doneAt)) emit({ id: `auto:served:${order.id}`, ts: now, actorId: Object.values(updated.staff).find(person => person.active && person.role === 'Waiter')?.id ?? 'system', type: 'SERVED', orderId: order.id })
       }
     })

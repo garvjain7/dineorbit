@@ -9,7 +9,7 @@ export type Visit = { id: string; tableId: string; status: 'open' | 'closed'; st
 export type HelpRequest = { tableId: string; kind: 'call' | 'water' | 'napkins' | 'bill'; status: 'called' | 'on-way'; staffId?: string; ts: number }
 export type AppState = {
   tenantId: string
-  appliedIds: string[]; edits: Record<string, { ts: number; id: string }>; menu: Record<string, MenuItem>; tables: Record<string, Table>; stations: Record<string, Station>; categories: Record<string, Category>
+  appliedIds: Set<string>; edits: Record<string, { ts: number; id: string }>; menu: Record<string, MenuItem>; tables: Record<string, Table>; stations: Record<string, Station>; categories: Record<string, Category>
   settings: RestaurantSettings; settingsEdit?: { ts: number; id: string }; restaurantNameEdited: boolean; staff: Record<string, StaffAccount>
   visits: Record<string, Visit>; openVisitByTable: Record<string, string>; occupiedVisitByTable: Record<string, string>; orders: Record<string, Order>; ticketsByStation: Record<string, Ticket[]>
   help: Record<string, HelpRequest>; nextOrderNo: number; ambientEnabled: boolean; seed: SeedData
@@ -21,7 +21,7 @@ export function initialState(seed: SeedData = seedData): AppState {
   const copy = cloneSeed(seed)
   return {
     tenantId: copy.tenantId,
-    appliedIds: [],
+    appliedIds: new Set(),
     edits: {},
     menu: asRecord(copy.menu, item => ({ ...item, available: true, archived: false })),
     tables: asRecord(copy.tables, item => ({ ...item, archived: false })),
@@ -43,7 +43,7 @@ const acceptEdit = (state: AppState, next: AppState, key: string, event: DomainE
 const activeLines = (orders: Order[], visitId: string): OrderLineSnapshot[] => orders.filter(order => order.visitId === visitId).flatMap(order => order.items.filter(item => item.status === 'active'))
 const billForVisit = (state: AppState, visit: Visit) => calculateBill(activeLines(Object.values(state.orders), visit.id), state.settings)
 const dinersForVisit = (visit: Visit) => visit.diners.length ? visit.diners : [{ id: `diner:${visit.id}`, name: '' }]
-const rawShares = (visit: Visit) => visit.shares.length ? visit.shares : [{ dinerId: dinersForVisit(visit)[0]!.id, weight: 1 }]
+const rawShares = (visit: Visit) => visit.shares.length ? visit.shares : dinersForVisit(visit).map(diner => ({ dinerId: diner.id, weight: 1 }))
 function shareAmounts(state: AppState, visit: Visit): number[] {
   const bill = visit.billFrozen?.total ?? billForVisit(state, visit).total
   const withTip = bill + tipAmount(bill, visit.billFrozen?.tipPercent ?? visit.tipPercent)
@@ -66,9 +66,11 @@ const activeDishUsesStation = (state: AppState, stationId: string): boolean => O
 const validDish = (state: AppState, item: EditableMenuItem): boolean => validateMenuItem(item, Object.values(state.stations).filter(station => !station.archived).map(station => station.id), Object.values(state.categories).filter(category => !category.archived).map(category => category.id)).length === 0
 
 export function reducer(state: AppState, event: DomainEvent): AppState {
-  if (state.appliedIds.includes(event.id)) return state
-  if (event.type === 'RESET') return { ...initialState(state.seed), appliedIds: [event.id] }
-  const next: AppState = { ...state, appliedIds: [...state.appliedIds, event.id] }
+  if (state.appliedIds.has(event.id)) return state
+  if (event.type === 'RESET') return { ...initialState(state.seed), appliedIds: new Set([event.id]) }
+  const appliedIds = new Set(state.appliedIds)
+  appliedIds.add(event.id)
+  const next: AppState = { ...state, appliedIds }
   switch (event.type) {
     case 'SESSION_STARTED': {
       const table = state.tables[event.tableId]
@@ -82,8 +84,9 @@ export function reducer(state: AppState, event: DomainEvent): AppState {
       const visit = state.visits[event.visitId]
       if (!visit || visit.status !== 'open' || visit.payments.length || visit.tableId !== event.tableId || state.occupiedVisitByTable[event.tableId] !== visit.id || !state.tables[event.tableId] || state.tables[event.tableId]?.archived) return state
       const order: Order = { id: event.orderId, orderNo: state.nextOrderNo, visitId: visit.id, roundId: event.roundId, tableId: visit.tableId, items: structuredClone(event.items), createdAt: event.ts, actorId: event.actorId }
-      next.orders = { ...state.orders, [order.id]: order }
-      next.nextOrderNo = state.nextOrderNo + 1
+      const ordered = [...Object.values(state.orders), order].sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))
+      next.orders = Object.fromEntries(ordered.map((placed, index) => [placed.id, { ...placed, orderNo: state.seed.settings.orderNumberStart + index }]))
+      next.nextOrderNo = state.seed.settings.orderNumberStart + ordered.length
       next.visits = { ...state.visits, [visit.id]: { ...visit, diningFinishedAt: undefined, orderIds: [...visit.orderIds, order.id], roundIds: visit.roundIds.includes(order.roundId) ? visit.roundIds : [...visit.roundIds, order.roundId] } }
       break
     }
@@ -148,7 +151,7 @@ export function reducer(state: AppState, event: DomainEvent): AppState {
       break
     case 'WAITER_ON_WAY': {
       const help = state.help[event.tableId]
-      if (help) next.help = { ...state.help, [event.tableId]: { ...help, status: 'on-way', staffId: event.staffId } }
+      if (help?.status === 'called') next.help = { ...state.help, [event.tableId]: { ...help, status: 'on-way', staffId: event.staffId } }
       break
     }
     case 'WAITER_AT_TABLE':

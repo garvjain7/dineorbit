@@ -158,7 +158,10 @@ export function createDineOrbitStore(seed: SeedData = seedData, eventStore = cre
       startSession(tableId, actorId) {
         const state = get().domain
         const occupiedVisitId = state.occupiedVisitByTable[tableId]
-        if (occupiedVisitId) return state.visits[occupiedVisitId]?.status === 'open' ? occupiedVisitId : undefined
+        if (occupiedVisitId) {
+          const occupiedVisit = state.visits[occupiedVisitId]
+          return occupiedVisit?.status === 'open' && occupiedVisit.startedBy !== 'simulator' ? occupiedVisitId : undefined
+        }
         if (!state.tables[tableId] || state.tables[tableId]?.archived) return undefined
         const visitId = `visit:${id()}`
         const by = actorId ?? `guest:${visitId}`
@@ -177,12 +180,9 @@ export function createDineOrbitStore(seed: SeedData = seedData, eventStore = cre
         if (!result.canPlace) return { ok: false, error: result.blocked[0]?.reason ?? 'Add an available menu item first.' }
         const eventId = id()
         const orderId = `order:${eventId}`
-        const roundId = visit.roundIds.at(-1) ?? `round:${visit.id}:1`
+        const roundId = `round:${visit.id}:${visit.roundIds.length + 1}`
+        if (visit.orderIds.length) emit(base('ROUND_ADDED', by, { visitId: visit.id, roundId }))
         emit({ id: eventId, ts: Date.now(), actorId: by, type: 'ORDER_PLACED', tableId, visitId: visit.id, orderId, roundId, items: snapshotOrderLines(result, orderId) })
-        if (state.settings.demo.autopilot) {
-          const autopilotWaiter = Object.values(state.staff).find(account => account.active && account.role === 'Waiter')
-          globalThis.setTimeout(() => get().sendToKitchen(orderId, autopilotWaiter?.id), 3000 / state.settings.demo.speed)
-        }
         return { ok: true, value: orderId }
       },
       sendToKitchen(orderId, actorId) {
@@ -283,7 +283,9 @@ export function createDineOrbitStore(seed: SeedData = seedData, eventStore = cre
         const normalized = names.map(name => name.trim())
         if (!normalized.length || normalized.length > 12 || normalized.some(name => !name)) return { ok: false, error: 'Enter a name for each person sharing the bill.' }
         const diners = normalized.map((name, index) => ({ id: `diner:${visit.id}:${index + 1}`, name }))
-        emit(base('DINERS_SET', `guest:${visit.tableId}`, { visitId, diners }))
+        const dinersEvent = base('DINERS_SET', `guest:${visit.tableId}`, { visitId, diners })
+        emit(dinersEvent)
+        emit({ ...base('SPLIT_SET', `guest:${visit.tableId}`, { visitId, shares: diners.map(diner => ({ dinerId: diner.id, weight: 1 })) }), ts: dinersEvent.ts + 1 })
         return { ok: true, value: undefined }
       },
       setGuestTip(visitId, percent) {

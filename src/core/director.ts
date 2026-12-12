@@ -1,6 +1,6 @@
 export async function runAsDirectorLeader(signal: AbortSignal, run: (signal: AbortSignal) => Promise<void>): Promise<boolean> {
   if (typeof navigator === 'undefined' || !navigator.locks) return false
-  return navigator.locks.request('dineorbit:director:v1', { ifAvailable: true, signal }, async lock => {
+  return navigator.locks.request('dineorbit:director:v1', { signal }, async lock => {
     if (!lock) return false
     await run(signal)
     return true

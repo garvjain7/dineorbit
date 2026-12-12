@@ -2,6 +2,7 @@ import nodemailer from 'nodemailer'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { GuestBillEmail } from './GuestBillEmail'
+import { createRateLimiter } from './rateLimit'
 
 type BillLine = { name: string; quantity: number; unitPrice: number; total: number }
 type BillEmailRequest = {
@@ -22,6 +23,7 @@ type BillEmailRequest = {
 }
 
 type Result = { status: number; body: { sent?: boolean; error?: string } }
+const allowBillEmail = createRateLimiter(3, 10 * 60_000)
 
 function validEmail(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())
@@ -118,9 +120,11 @@ function renderEmail(data: BillEmailRequest) {
   return { subject: `${subjectStatus} from ${data.restaurantName}`, text, html }
 }
 
-export async function handleGuestBillEmail(method: string | undefined, body: Record<string, unknown>): Promise<Result> {
+export async function handleGuestBillEmail(method: string | undefined, body: Record<string, unknown>, clientKey = 'unknown'): Promise<Result> {
   if (method !== 'POST') return { status: 405, body: { error: 'Use POST to send a bill copy.' } }
   if (!validateRequest(body)) return { status: 400, body: { error: 'Bill details or email address are invalid.' } }
+  const rateKey = `${clientKey}:${body.email.trim().toLowerCase()}`
+  if (!allowBillEmail(rateKey)) return { status: 429, body: { error: 'Too many bill emails were requested. Try again in ten minutes.' } }
   const user = process.env.EMAIL_USER
   const appPassword = process.env.EMAIL_APP_PASSWORD
   if (!user || !appPassword) return { status: 503, body: { error: 'Email delivery is not configured on the server.' } }
