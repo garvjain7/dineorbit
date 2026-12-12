@@ -5,11 +5,11 @@ Use this file to resume work in a new chat. Read `AGENTS.md` for the governing p
 ## Product and architecture
 
 - Frontend-only restaurant service demo. React + TypeScript strict, Vite, Tailwind tokens, Zustand, React Router, Vitest, Playwright, ESLint. No backend/database; event log + localStorage + BroadcastChannel sync is same-browser only.
-- Guest starts at `/` and is redirected to the guest menu. One unobtrusive Login link is at the top right. Customers do not sign in.
+- Opening `/` redirects to unified staff login. QR menu routes redirect to `/menu`. Guest menu browsing is open; clicking Place order as a guest opens an email/mobile verification modal. A serverless endpoint mails an OTP and keeps the challenge in process memory for five minutes; verified checkout continues placing the order.
 - One shared staff login form uses a public user ID and password. Each account maps to an internal account ID used by events and authorization. Never render internal IDs in user-facing UI. Demo authentication is client-side and is not production-secure.
 - Roles have different access. Waiter inbox/floor, Cook kitchen, Manager floor/menu/tables/stations, Admin is a separate role. On 2026-12-05 the user explicitly clarified Admin must not share Manager's landing route and Admin controls will be built later. `AGENTS.md` now says `/admin` is Admin's separate home, with Admin controls/access to other staff screens deferred.
 - Order path from the spec: guest order → waiter inbox → waiter sends to kitchen → station tickets → cook marks ready → waiter sees ready-to-serve → waiter marks served → guest status updates. Status should be visible to the relevant role, with cross-screen update notices.
-- The guest must enter and confirm a numeric table number in the cart. QR references only open the menu and must not prefill the order table or start a visit. Current selector maps the number to the Nth active table, which is provisional and can renumber after a table is archived; replace with a stable data-backed table number before treating as finished.
+- The guest must enter and confirm a numeric table number in the cart before placing the order. QR references only open the menu and must not prefill the order table or start a visit. Current selector maps the number to the Nth active table, which is provisional and can renumber after a table is archived; replace with a stable data-backed table number before treating as finished. Customer contact data stays in component memory; OTP challenges live in server memory and expire after five minutes. Configure `EMAIL_USER` and `EMAIL_APP_PASSWORD` as server environment variables.
 
 ## Current implementation
 

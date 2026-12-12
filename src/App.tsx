@@ -1,7 +1,7 @@
-import { Navigate, useLocation } from 'react-router-dom'
+import { Link, Navigate, useLocation } from 'react-router-dom'
 import { useEffect } from 'react'
 import { useDineOrbitStore } from './core/store'
-import { selectDefaultTable, selectFirstQrRef, selectStaffById, roleCan } from './core/selectors'
+import { selectStaffById, roleCan } from './core/selectors'
 import { OwnerPanel } from './features/owner/OwnerPanel'
 import { GuestMenu } from './features/guest/GuestMenu'
 import { LoginPage } from './features/login/LoginPage'
@@ -9,6 +9,7 @@ import { StaffWorkspace } from './features/workspace/StaffWorkspace'
 import './styles/app.css'
 
 function roleHome(role: string): string {
+  if (role === 'Admin') return '/admin'
   if (role === 'Waiter') return '/staff'
   if (role === 'Cook') return '/kitchen'
   return '/manager'
@@ -21,13 +22,18 @@ export function App() {
   const sessionAccountId = useDineOrbitStore(state => state.sessionAccountId)
   const signOut = useDineOrbitStore(state => state.signOut)
   const account = selectStaffById(domain, sessionAccountId)
-  const firstTable = selectDefaultTable(domain)
-  const firstQrRef = selectFirstQrRef(domain)
   useEffect(() => { if (sessionAccountId && !account?.active) signOut() }, [account?.active, sessionAccountId, signOut])
 
   if (pathname === '/login') return account?.active ? <Navigate to={roleHome(account.role)} replace /> : <LoginPage />
-  if (pathname === '/' && firstTable && firstQrRef) return <Navigate to={`/t/${encodeURIComponent(firstQrRef)}${location.search}`} replace />
-  if (pathname.startsWith('/t/')) return <GuestMenu />
+  if (pathname === '/') return <Navigate to="/login" replace />
+  if (pathname.startsWith('/t/')) return <Navigate to={`/menu${location.search.replace(/([?&])table=[^&]*/g, '$1').replace(/[?&]$/, '')}`} replace />
+  if (pathname === '/menu') return <GuestMenu />
+
+  if (pathname === '/admin') {
+    if (!account?.active) return <Navigate to="/login" replace />
+    if (account.role !== 'Admin') return <Navigate to={roleHome(account.role)} replace />
+    return <main className="staff-page"><header className="page-header staff-topbar"><div><p className="eyebrow">DineOrbit</p><h1>Admin</h1><p>Admin controls will be added in a later phase.</p></div><Link className="back-link" to="/menu">← Back to guest menu</Link></header></main>
+  }
 
   if (pathname.startsWith('/staff') || pathname.startsWith('/kitchen') || pathname.startsWith('/manager')) {
     if (!account?.active) {
@@ -47,5 +53,5 @@ export function App() {
     return <StaffWorkspace view="manager" />
   }
 
-  return <Navigate to={firstQrRef ? `/t/${encodeURIComponent(firstQrRef)}` : '/login'} replace />
+  return <Navigate to="/login" replace />
 }

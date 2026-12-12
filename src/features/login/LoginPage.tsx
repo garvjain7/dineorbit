@@ -4,6 +4,7 @@ import { selectLoginAccounts } from '../../core/selectors'
 import { useDineOrbitStore } from '../../core/store'
 
 function rolePath(role: string): string {
+  if (role === 'Admin') return '/admin'
   if (role === 'Waiter') return '/staff'
   if (role === 'Cook') return '/kitchen'
   return '/manager'
@@ -28,7 +29,7 @@ export function LoginPage() {
 
   return <main className="login-page">
     <section className="login-card">
-      <Link className="back-link" to="/">← Guest menu</Link>
+      <Link className="back-link" to="/menu">← Guest menu</Link>
       <p className="eyebrow">Staff access</p>
       <h1>Sign in to DineOrbit</h1>
       <p className="login-intro">Use your staff user ID and password to open your work area.</p>

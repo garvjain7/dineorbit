@@ -217,13 +217,14 @@ export function selectGuestOrderConfirmation(state: AppState, orderId: string | 
   const visit = state.visits[order.visitId]
   return { orderNumber: order.orderNo, tableId: order.tableId, tableName: state.tables[order.tableId]?.name ?? '', restaurantName: selectRestaurantName(state), total: selectVisitBill(state, order.visitId)?.total ?? 0, currency: state.settings.currency, items: order.items, itemCount: order.items.reduce((sum, item) => sum + item.quantity, 0), visitId: visit?.id }
 }
-export function selectGuestOrderStatus(state: AppState, orderId: string | undefined): { label: 'Ordered' | 'Cooking' | 'Ready'; detail: string } | undefined {
+export function selectGuestOrderStatus(state: AppState, orderId: string | undefined, now = Date.now()): { label: 'Ordered' | 'Cooking' | 'Ready'; detail: string; placedAt: number; preparedAt?: number; elapsedLabel: string } | undefined {
   const order = orderId ? state.orders[orderId] : undefined
   if (!order) return undefined
-  if (!order.sentAt) return { label: 'Ordered', detail: 'Your order is with the team and will be sent to the kitchen shortly.' }
+  if (!order.sentAt) return { label: 'Ordered', detail: 'Your order is with the team and will be sent to the kitchen shortly.', placedAt: order.createdAt, elapsedLabel: formatElapsed(now - order.createdAt) }
   const tickets = Object.values(state.ticketsByStation).flat().filter(ticket => ticket.orderId === order.id)
-  if (tickets.length && tickets.every(ticket => ticket.doneAt)) return { label: 'Ready', detail: 'The kitchen has finished your order.' }
-  return { label: 'Cooking', detail: 'The kitchen is preparing your order.' }
+  const preparedAt = tickets.length && tickets.every(ticket => ticket.doneAt) ? Math.max(...tickets.map(ticket => ticket.doneAt ?? order.createdAt)) : undefined
+  if (preparedAt) return { label: 'Ready', detail: 'The kitchen has finished your order.', placedAt: order.createdAt, preparedAt, elapsedLabel: formatElapsed(preparedAt - order.createdAt) }
+  return { label: 'Cooking', detail: 'The kitchen is preparing your order.', placedAt: order.createdAt, elapsedLabel: formatElapsed(now - order.createdAt) }
 }
 export function selectGuestHelp(state: AppState, tableId: string | undefined) {
   const help = tableId ? state.help[tableId] : undefined
@@ -338,6 +339,51 @@ export function selectVisitBill(state: AppState, visitId: string) {
   return { ...base, tipPercent: visit.tipPercent, restaurantName: state.settings.restaurantName }
 }
 
+export function selectGuestBill(state: AppState, visitId: string | undefined) {
+  const visit = visitId ? state.visits[visitId] : undefined
+  const bill = visit ? selectVisitBill(state, visit.id) : undefined
+  if (!visit || !bill) return undefined
+  const orders = visit.orderIds.map(id => state.orders[id]).filter((order): order is Order => Boolean(order))
+  const shares = selectShareAmounts(state, visit.id)
+  const payments = visit.payments
+  const activeOrders = orders.filter(order => order.items.some(item => item.status === 'active'))
+  const canPay = activeOrders.length > 0 && activeOrders.every(order => order.servedAt !== undefined)
+  return {
+    visit,
+    bill,
+    tipTotal: tipAmount(bill.total, bill.tipPercent),
+    amountDue: bill.total + tipAmount(bill.total, bill.tipPercent),
+    paymentMethods: state.settings.paymentMethods,
+    tipOptions: state.settings.tipOptions,
+    lines: orders.flatMap(order => order.items.filter(item => item.status === 'active').map(item => ({ ...item, orderNumber: order.orderNo, lineTotal: item.price * item.quantity }))),
+    diners: visit.diners,
+    shares,
+    payments,
+    canPay,
+    paid: visit.status === 'closed',
+    outstanding(dinerId: string) {
+      const share = shares.find(item => item.dinerId === dinerId)
+      if (!share) return 0
+      return Math.max(0, share.total - payments.filter(payment => payment.dinerId === dinerId && payment.status !== 'cash-pending').reduce((sum, payment) => sum + payment.amount, 0))
+    },
+    cashPending(dinerId: string) { return payments.some(payment => payment.dinerId === dinerId && payment.status === 'cash-pending') },
+  }
+}
+
+export function selectGuestRewardsPreview(state: AppState, visitId: string | undefined) {
+  const visit = visitId ? state.visits[visitId] : undefined
+  const bill = visit ? selectVisitBill(state, visit.id) : undefined
+  const rewards = state.settings.rewards
+  if (!visit || !bill || !rewards.enabled) return undefined
+  const earned = Math.floor(bill.subtotal / rewards.earnEvery)
+  const balance = rewards.startBalance
+  return { balance, earned, projectedBalance: balance + earned, threshold: rewards.threshold, rewardName: rewards.rewardName, progress: Math.min(100, Math.round((balance + earned) / rewards.threshold * 100)) }
+}
+
+export function selectGuestExtras(state: AppState, visitId: string | undefined) {
+  return { wifi: state.settings.wifi, quiz: state.settings.quizContent, rewards: selectGuestRewardsPreview(state, visitId) }
+}
+
 export function selectShareAmounts(state: AppState, visitId: string): { dinerId: string; bill: number; tip: number; total: number }[] {
   const visit = state.visits[visitId]
   const bill = selectVisitBill(state, visitId)
@@ -349,6 +395,14 @@ export function selectShareAmounts(state: AppState, visitId: string): { dinerId:
   const billShares = splitWeighted(bill.total, weights)
   const tipShares = splitWeighted(tipAmount(bill.total, bill.tipPercent), weights)
   return shares.map((share, index) => ({ dinerId: share.dinerId, bill: billShares[index] ?? 0, tip: tipShares[index] ?? 0, total: baseShares[index] ?? 0 }))
+}
+
+export function selectGuestSplitPreview(state: AppState, visitId: string | undefined, count: number, percent: number) {
+  const bill = visitId ? selectVisitBill(state, visitId) : undefined
+  if (!bill || !Number.isInteger(count) || count < 1) return []
+  const tip = tipAmount(bill.total, percent)
+  const total = bill.total + tip
+  return splitWeighted(total, Array(count).fill(1)).map((amount, index) => ({ number: index + 1, amount }))
 }
 
 function splitWeighted(total: number, weights: number[]): number[] {
@@ -386,9 +440,9 @@ export function selectRewardsBalance(state: AppState, dinerId: string): number {
 }
 
 export function roleCan(role: Role, path: string): boolean {
-  if (role === 'Admin' && ['/staff', '/staff/floor', '/kitchen', '/manager', '/manager/menu', '/manager/tables', '/manager/settings', '/manager/staff', '/login'].includes(path)) return true
+  if (role === 'Admin') return path === '/admin'
   const routes: Record<Role, string[]> = {
-    Guest: ['/t/'], Admin: [], Manager: ['/manager', '/manager/menu', '/manager/tables', '/manager/stations', '/staff/floor'],
+    Guest: ['/t/', '/menu'], Admin: ['/admin'], Manager: ['/manager', '/manager/menu', '/manager/tables', '/manager/stations', '/staff/floor'],
     Waiter: ['/staff', '/staff/floor'], Cook: ['/kitchen'],
   }
   return (routes[role] ?? []).some(route => route === '/t/' ? path.startsWith(route) : path === route)

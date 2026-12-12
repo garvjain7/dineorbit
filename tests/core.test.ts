@@ -21,7 +21,8 @@ const snapshots: OrderLineSnapshot[] = fixture.menu.map((item, index) => ({ id: 
 function startedState() {
   const tableId = fixture.tables[0]!.id
   const visitId = 'visit-one'
-  return { tableId, visitId, state: reducer(initialState(fixture), event('SESSION_STARTED', 'session', 1, { tableId, visitId })) }
+  const session = event('SESSION_STARTED', 'session', 1, { tableId, visitId })
+  return { tableId, visitId, state: reducer(initialState(fixture), { ...session, actorId: `guest:${tableId}` }) }
 }
 
 describe('event reducer and selectors', () => {

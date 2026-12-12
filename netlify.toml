@@ -1,3 +1,18 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+  functions = "netlify/functions"
+
+[[redirects]]
+  from = "/api/guest-otp"
+  to = "/.netlify/functions/guest-otp"
+  status = 200
+
+[[redirects]]
+  from = "/api/guest-bill"
+  to = "/.netlify/functions/guest-bill"
+  status = 200
+
 [[redirects]]
   from = "/*"
   to = "/index.html"

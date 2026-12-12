@@ -4,6 +4,7 @@ import type { AppState } from './reducer'
 import { initialState, reducer, replay } from './reducer'
 import { createEventStore, type EventStore } from './storage'
 import { selectCart, snapshotOrderLines, validateItem, type CartLine } from './menu'
+import { selectShareAmounts } from './selectors'
 import { authenticate, can, getSessionAccountId, setSessionAccountId, validateStaffSave } from './access'
 import { seedData } from '../data/seed'
 
@@ -37,6 +38,10 @@ type StoreShape = {
   placeManualOrder: (cart: CartLine[], tableId: TableId, actorId?: string) => ActionResult<string>
   answerHelp: (tableId: TableId, atTable: boolean, actorId?: string) => ActionResult
   callForHelp: (tableId: TableId, kind: 'call' | 'water' | 'napkins' | 'bill') => ActionResult
+  setGuestDiners: (visitId: string, names: string[]) => ActionResult
+  setGuestTip: (visitId: string, percent: number) => ActionResult
+  payGuestShare: (visitId: string, dinerId: string, method: string) => ActionResult
+  rateVisit: (visitId: string, stars: number) => ActionResult
   confirmCash: (visitId: string, dinerId: string, actorId?: string) => ActionResult
   resetDemo: () => void
   eventStore: EventStore
@@ -268,6 +273,48 @@ export function createDineOrbitStore(seed: SeedData = seedData, eventStore = cre
         if (!state.tables[tableId] || state.tables[tableId]?.archived) return { ok: false, error: 'This table is no longer active.' }
         if (state.help[tableId]) return { ok: false, error: 'A request is already active for this table.' }
         emit(base('HELP_CALLED', by, { tableId, kind }))
+        return { ok: true, value: undefined }
+      },
+      setGuestDiners(visitId, names) {
+        const state = get().domain
+        const visit = state.visits[visitId]
+        if (!visit || visit.status !== 'open' || state.occupiedVisitByTable[visit.tableId] !== visit.id) return { ok: false, error: 'This table visit is no longer active.' }
+        if (!authorized(`guest:${visit.tableId}`, 'guest-order')) return { ok: false, error: 'Guest billing is unavailable.' }
+        const normalized = names.map(name => name.trim())
+        if (!normalized.length || normalized.length > 12 || normalized.some(name => !name)) return { ok: false, error: 'Enter a name for each person sharing the bill.' }
+        const diners = normalized.map((name, index) => ({ id: `diner:${visit.id}:${index + 1}`, name }))
+        emit(base('DINERS_SET', `guest:${visit.tableId}`, { visitId, diners }))
+        return { ok: true, value: undefined }
+      },
+      setGuestTip(visitId, percent) {
+        const state = get().domain
+        const visit = state.visits[visitId]
+        if (!visit || visit.status !== 'open' || state.occupiedVisitByTable[visit.tableId] !== visit.id || !authorized(`guest:${visit.tableId}`, 'guest-order')) return { ok: false, error: 'This bill is no longer available.' }
+        if (percent !== 0 && !state.settings.tipOptions.includes(percent)) return { ok: false, error: 'Choose one of the available tip options.' }
+        emit(base('TIP_SET', `guest:${visit.tableId}`, { visitId, percent }))
+        return { ok: true, value: undefined }
+      },
+      payGuestShare(visitId, dinerId, method) {
+        const state = get().domain
+        const visit = state.visits[visitId]
+        if (!visit || visit.status !== 'open' || state.occupiedVisitByTable[visit.tableId] !== visit.id || !authorized(`guest:${visit.tableId}`, 'guest-order')) return { ok: false, error: 'This bill is no longer available.' }
+        const orders = visit.orderIds.map(orderId => state.orders[orderId]).filter(Boolean).filter(order => order?.items.some(item => item.status === 'active'))
+        if (!orders.length || orders.some(order => !order?.servedAt)) return { ok: false, error: 'Payment is available after all ordered food has been served.' }
+        if (!state.settings.paymentMethods.includes(method)) return { ok: false, error: 'This payment method is not available.' }
+        const share = selectShareAmounts(state, visit.id).find(item => item.dinerId === dinerId)
+        if (!share) return { ok: false, error: 'Choose a person on this bill first.' }
+        if (visit.payments.some(payment => payment.dinerId === dinerId && (payment.status === 'cash-pending' || payment.status === 'paid' && payment.amount >= share.total))) return { ok: false, error: 'This share is already paid or waiting for cash confirmation.' }
+        const by = `guest:${visit.tableId}`
+        if (method.toLocaleLowerCase() === 'cash') emit(base('SHARE_CASH_REQUESTED', by, { visitId, dinerId, amount: share.total }))
+        else emit(base('SHARE_PAID', by, { visitId, dinerId, amount: share.total, method }))
+        return { ok: true, value: undefined }
+      },
+      rateVisit(visitId, stars) {
+        const state = get().domain
+        const visit = state.visits[visitId]
+        if (!visit || visit.rated !== undefined) return { ok: false, error: 'This visit has already been rated.' }
+        if (!Number.isInteger(stars) || stars < 1 || stars > 5) return { ok: false, error: 'Choose a rating from one to five stars.' }
+        emit(base('RATED', `guest:${visit.tableId}`, { visitId, stars }))
         return { ok: true, value: undefined }
       },
       confirmCash(visitId, dinerId, actorId) {

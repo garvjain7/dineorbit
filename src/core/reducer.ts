@@ -189,7 +189,7 @@ export function reducer(state: AppState, event: DomainEvent): AppState {
     }
     case 'TIP_SET': {
       const visit = state.visits[event.visitId]
-      if (!visit || visit.status !== 'open' || visit.payments.length || !state.settings.tipOptions.includes(event.percent)) return state
+      if (!visit || visit.status !== 'open' || visit.payments.length || event.percent !== 0 && !state.settings.tipOptions.includes(event.percent)) return state
       next.visits = { ...state.visits, [visit.id]: { ...visit, tipPercent: event.percent } }
       break
     }
@@ -230,7 +230,7 @@ export function reducer(state: AppState, event: DomainEvent): AppState {
     }
     case 'RATED': {
       const visit = state.visits[event.visitId]
-      if (!visit || visit.status !== 'closed' || !Number.isInteger(event.stars) || event.stars < 1 || event.stars > 5) return state
+      if (!visit || visit.rated !== undefined || !Number.isInteger(event.stars) || event.stars < 1 || event.stars > 5) return state
       next.visits = { ...state.visits, [visit.id]: { ...visit, rated: event.stars } }
       break
     }
