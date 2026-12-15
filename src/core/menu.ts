@@ -2,7 +2,7 @@ import type { EditableMenuItem, MenuItem, OrderLineSnapshot, TableId } from './e
 import type { AppState } from './reducer'
 import { validateMenuItem } from './validation'
 
-export type CartLine = { itemId: string; quantity: number; half?: boolean }
+export type CartLine = { itemId: string; quantity: number; half?: boolean; instructions?: string }
 export type ResolvedCartLine = { item: MenuItem; quantity: number; half: boolean; unitPrice: number; total: number }
 export type CartResult = { lines: ResolvedCartLine[]; subtotal: number; blocked: { itemId: string; reason: string }[]; canPlace: boolean }
 
@@ -38,9 +38,9 @@ export function selectCart(state: AppState, cart: CartLine[]): CartResult {
   return { lines, subtotal: lines.reduce((sum, line) => sum + line.total, 0), blocked, canPlace: cart.length > 0 && lines.length === cart.length && blocked.length === 0 }
 }
 
-export function snapshotOrderLines(result: CartResult, idPrefix: string): OrderLineSnapshot[] {
+export function snapshotOrderLines(result: CartResult, idPrefix: string, cart?: CartLine[]): OrderLineSnapshot[] {
   if (!result.canPlace) throw new Error('The cart contains unavailable or invalid items.')
-  return result.lines.map((line, index) => ({ id: `${idPrefix}:${index}`, itemId: line.item.id, name: line.item.name, quantity: line.quantity, price: line.unitPrice, stationId: line.item.stationId, prepMinutes: line.item.prepMinutes, half: line.half, status: 'active' }))
+  return result.lines.map((line, index) => ({ id: `${idPrefix}:${index}`, itemId: line.item.id, name: line.item.name, quantity: line.quantity, price: line.unitPrice, stationId: line.item.stationId, prepMinutes: line.item.prepMinutes, half: line.half, ...(cart?.find(entry => entry.itemId === line.item.id && Boolean(entry.half) === line.half)?.instructions?.trim() ? { instructions: cart.find(entry => entry.itemId === line.item.id && Boolean(entry.half) === line.half)!.instructions!.trim() } : {}), status: 'active' }))
 }
 
 export function canOpenGuestTable(state: AppState, tableId: TableId): boolean {

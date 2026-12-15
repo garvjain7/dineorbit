@@ -1,6 +1,7 @@
 import type { DomainEvent } from './events'
 
 export const EVENT_KEY_PREFIX = 'dineorbit:event:v2:'
+export const DEMO_DATA_TTL_MS = 24 * 60 * 60 * 1000
 export type AppendOptions = { persist?: boolean }
 export interface EventStore {
   read(): DomainEvent[]
@@ -37,6 +38,14 @@ export function createEventStore(storage?: Storage, channel?: BroadcastChannel):
             const event = JSON.parse(targetStorage?.getItem(key) ?? 'null') as DomainEvent | null
             if (event?.id) memory.set(event.id, event)
           } catch { /* Ignore one malformed event and keep hydrating. */ }
+        }
+        const latestEventAt = Math.max(0, ...[...memory.values()].map(event => event.ts))
+        if (latestEventAt > 0 && Date.now() - latestEventAt >= DEMO_DATA_TTL_MS) {
+          clearStorage()
+          const reset: DomainEvent = { id: `reset:expired:${Date.now()}`, ts: Date.now(), actorId: 'system', type: 'RESET' }
+          memory.set(reset.id, reset)
+          targetChannel?.postMessage({ event: reset, persist: false })
+          notify(reset)
         }
       } catch { memoryOnly = true }
     }

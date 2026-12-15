@@ -22,8 +22,9 @@ function restoreGuestOrderId(): string | undefined {
   return undefined
 }
 
-function DishIllustration() {
-  return <svg className="dish-illustration" viewBox="0 0 120 88" role="img" aria-label="Illustration of a plated dish">
+function DishIllustration({ name, image, large = false }: { name: string; image?: string; large?: boolean }) {
+  if (image) return <img className={`dish-photo${large ? ' is-large' : ''}`} src={image} alt={name} />
+  return <svg className={`dish-illustration${large ? ' is-large' : ''}`} viewBox="0 0 120 88" role="img" aria-label={`${name} illustration; food photograph can be added later`}>
     <ellipse cx="60" cy="64" rx="49" ry="15" fill="currentColor" opacity=".08" />
     <path d="M19 43c4 19 18 29 41 29s37-10 41-29H19Z" fill="currentColor" opacity=".14" />
     <ellipse cx="60" cy="42" rx="41" ry="20" fill="currentColor" opacity=".2" />
@@ -44,8 +45,9 @@ export function GuestMenu() {
   const rateVisit = store(state => state.rateVisit)
   const domain = store(state => state.domain)
   const [search] = useSearchParams()
-  const tableRef = undefined
+  const tableRef = search.get('tableRef') ?? undefined
   const [cartLines, setCartLines] = useState<CartLine[]>([])
+  const [instructions, setInstructions] = useState('')
   const [orderId, setOrderId] = useState<string | undefined>(restoreGuestOrderId)
   const [stage, setStage] = useState<GuestStage>(() => orderId ? 'placed' : 'menu')
   const [categoryId, setCategoryId] = useState('all')
@@ -55,6 +57,7 @@ export function GuestMenu() {
   const [visitId, setVisitId] = useState<string>()
   const [sessionTableId, setSessionTableId] = useState<string>()
   const [tableNumber, setTableNumber] = useState('')
+  const [confirmDeliveryOpen, setConfirmDeliveryOpen] = useState(false)
   const [customerEmail, setCustomerEmail] = useState('')
   const [customerMobile, setCustomerMobile] = useState('')
   const [otp, setOtp] = useState<string[]>(Array(6).fill(''))
@@ -138,10 +141,11 @@ export function GuestMenu() {
       return quantity > 0 ? [{ ...line, quantity }] : []
     }))
   }
+  function cartQuantity(itemId: string): number { return cartLines.filter(line => line.itemId === itemId).reduce((sum, line) => sum + line.quantity, 0) }
 
   function submitOrder(verifiedNow = false) {
     if ((!customerVerified && !verifiedNow) || !cartTable || !cartVisitId) return
-    const result = placeOrder(cartLines, cartTable.id, cartVisitId)
+    const result = placeOrder(cartLines.map(line => ({ ...line, instructions: instructions.trim() || undefined })), cartTable.id, cartVisitId)
     if (result.ok) {
       setOrderId(result.value)
       try { sessionStorage.setItem(GUEST_ORDER_SESSION_KEY, result.value) } catch { /* The order remains available until this page closes. */ }
@@ -221,19 +225,21 @@ export function GuestMenu() {
   }
   function confirmTableNumber() {
     if (!cartTable) return
-    const currentState = useDineOrbitStore.getState().domain
-    const activeVisitId = selectOpenVisitId(currentState, cartTable.id)
-    const confirmedVisitId = activeVisitId ?? (currentState.occupiedVisitByTable[cartTable.id] ? undefined : startSession(cartTable.id))
-    if (!confirmedVisitId) {
-      setMessage('This table is still in use. Please check the number or ask a waiter for help.')
-      return
-    }
-    setSessionTableId(cartTable.id)
-    setVisitId(confirmedVisitId)
-    setMessage('Table number confirmed.')
+    setConfirmDeliveryOpen(true)
+  }
+  function acceptDeliveryTable() {
+    if (!cartTable) return
+    setSessionTableId(cartTable.id); setVisitId(undefined); setConfirmDeliveryOpen(false); setMessage('Table number confirmed. You may edit it before placing your order.')
   }
   function requestPlaceOrder() {
-    if (!cartTable || !cartVisitId || !view.cart.canPlace) return
+    if (!cartTable || !view.cart.canPlace) return
+    let visitToUse = cartVisitId
+    if (!visitToUse) {
+      const currentState = useDineOrbitStore.getState().domain
+      visitToUse = selectOpenVisitId(currentState, cartTable.id) ?? startSession(cartTable.id)
+      if (!visitToUse) { setMessage('Could not confirm this table. Please check the number or ask a waiter.'); return }
+      setSessionTableId(cartTable.id); setVisitId(visitToUse)
+    }
     if (customerVerified) submitOrder()
     else setCustomerLoginOpen(true)
   }
@@ -364,7 +370,7 @@ export function GuestMenu() {
     <LiveUpdateToast role="Guest" guestTableId={guestVisitActive ? guestTableId : undefined} />
     {guestVisitActive && confirmation && orderStatus && <div className="guest-order-island" role="status" aria-live="polite"><span className="guest-order-island-dot" aria-hidden="true" /><span>{confirmation.tableName} · Order #{confirmation.orderNumber}</span><strong>{orderStatus.label}</strong></div>}
     <header className="guest-header">
-      <div className="guest-header-row"><div><p className="eyebrow">Guest menu</p><h1>{view.restaurantName}</h1></div></div>
+      <div className="guest-header-row"><div><p className="eyebrow">Guest menu</p><h1>{view.restaurantName}</h1></div><span className="guest-table-chip">{view.table?.tableNumber !== undefined ? `Table ${view.table.tableNumber}` : view.table?.name ?? 'Menu'}</span></div>
       {activeStage === 'menu' && <p>Choose something you’ll enjoy.</p>}
     </header>
 
@@ -377,14 +383,14 @@ export function GuestMenu() {
       <section className="guest-menu" aria-label="Menu">
         {view.items.map(item => <article className={`guest-dish${item.available ? '' : ' is-unavailable'}`} key={item.id}>
           <button type="button" className="dish-details" onClick={() => { setSheetHalf(false); setSheetId(item.id) }} disabled={!item.available} aria-label={`View ${item.name}`}>
-            <DishIllustration />
+            <DishIllustration name={item.name} image={item.image} />
             <span className="dish-description"><strong>{item.name}</strong><small>{item.description ?? ''}</small><span className="dish-price">{formatMoney(item.price, view.currency)}</span></span>
           </button>
-          <button type="button" className="add-button" aria-label={item.available ? `Add ${item.name}` : `${item.name} unavailable`} disabled={!item.available} onClick={() => addItem(item.id)}>{item.available ? 'Add' : 'Unavailable'}</button>
+          {item.available ? cartQuantity(item.id) > 0 ? <div className="dish-quantity" aria-label={`Quantity of ${item.name}`}><button type="button" aria-label={`Remove one ${item.name}`} onClick={() => changeQuantity(item.id, false, -1)}>−</button><span aria-live="polite">{cartQuantity(item.id)}</span><button type="button" aria-label={`Add one ${item.name}`} onClick={() => changeQuantity(item.id, false, 1)}>+</button></div> : <button type="button" className="add-button" aria-label={`Add ${item.name}`} onClick={() => addItem(item.id)}>Add</button> : <span className="dish-unavailable-label">Unavailable</span>}
         </article>)}
         {view.items.length === 0 && <p className="guest-empty-result">No dishes match. Try another search or category.</p>}
       </section>
-      {cartLines.length > 0 && <div className="cart-dock"><div><strong>Your order</strong><span>{view.cart.lines.length} item types · {formatMoney(view.cart.subtotal, view.currency)}</span></div><button type="button" className="primary-button" disabled={!view.cart.canPlace} onClick={() => setStage('cart')}>Review order</button></div>}
+      {cartLines.length > 0 && <div className="cart-dock"><div><strong>Your order</strong><span>{cartLines.reduce((sum, line) => sum + line.quantity, 0)} items · {formatMoney(view.cart.subtotal, view.currency)}</span></div><button type="button" className="primary-button" disabled={!view.cart.canPlace} onClick={() => setStage('cart')}>Review order</button></div>}
     </>}
 
     {activeStage === 'cart' && <section className="cart-screen" aria-labelledby="cart-title">
@@ -397,11 +403,11 @@ export function GuestMenu() {
         {otpChallengeId && <><p className="otp-spam-hint" role="status">We sent a six-digit OTP to {customerEmail}. Enter it below to verify your email. It expires in five minutes. If you don’t see it, check your Spam folder.</p><div className="otp-digit-group" role="group" aria-label="Six-digit one-time password">{Array.from({ length: 6 }, (_, index) => <input key={index} ref={element => { otpInputs.current[index] = element }} className="otp-digit" type="text" inputMode="numeric" pattern="[0-9]*" autoComplete={index === 0 ? 'one-time-code' : 'off'} aria-label={`OTP digit ${index + 1} of 6`} maxLength={index === 0 ? 6 : 1} value={otp[index]} disabled={otpBusy} onChange={event => updateOtp(index, event.target.value)} onKeyDown={event => handleOtpKeyDown(index, event)} onPaste={pasteOtp} />)}</div><div className="workspace-actions"><button type="button" className="primary-button" disabled={otpBusy || otp.some(digit => !digit)} onClick={confirmCustomerOtp}>{otpBusy ? 'Verifying…' : 'Verify OTP and place order'}</button></div></>}
         {otpFeedback && <p className={otpHasError ? 'error-text' : 'form-status'} role="status">{otpFeedback}</p>}
       </section></div>}
-      <label className="table-number-field"><span>Enter your table number</span><input type="number" inputMode="numeric" min="1" step="1" required aria-label="Enter your table number" value={tableNumber} disabled={Boolean(cartVisitId)} onChange={event => { setTableNumber(event.target.value); setSessionTableId(undefined); setVisitId(undefined); setMessage('') }} /></label>
+      <label className="table-number-field"><span>Enter your table number</span><input type="number" inputMode="numeric" min="1" step="1" required aria-label="Enter your table number" value={tableNumber} onChange={event => { setTableNumber(event.target.value); setSessionTableId(undefined); setVisitId(undefined); setMessage('') }} /></label>
       {cartTable && <p className="table-number-confirmation">Ordering for table {cartTableNumber} · {cartTable.name}</p>}
       {tableNumber && !cartTable && <p className="error-text" role="status">Enter a table number shown at your table.</p>}
       {!cartVisitId && <button type="button" className="quiet-button" disabled={!cartTable} onClick={confirmTableNumber}>Confirm table number</button>}
-      {cartVisitId && <p className="form-status" role="status">Table confirmed. Your order will be sent to this table.</p>}
+      {cartVisitId && <p className="form-status" role="status">Table confirmed. You can change the number until placing your order.</p>}
       <div className="cart-lines">{cartLines.map(line => {
         const item = view.cart.lines.find(entry => entry.item.id === line.itemId && entry.half === Boolean(line.half))
         const blocked = view.cart.blocked.find(entry => entry.itemId === line.itemId)
@@ -412,10 +418,12 @@ export function GuestMenu() {
           {blocked && <p className="error-text">{blocked.reason}</p>}
         </article>
       })}</div>
+      <label className="food-instructions">Instructions for the kitchen (optional)<textarea maxLength={240} rows={3} value={instructions} placeholder="e.g. Keep the dishes mild; bring sauces on the side" onChange={event => setInstructions(event.target.value)} /></label>
       <div className="cart-total-row"><span>Subtotal</span><strong>{formatMoney(view.cart.subtotal, view.currency)}</strong></div>
       <p className="cart-note">Your order is sent to the kitchen when you place it.</p>
-      <button type="button" className="primary-button place-order-button" disabled={!view.cart.canPlace || !cartTable || !cartVisitId} onClick={requestPlaceOrder}>Place order</button>
+      <button type="button" className="primary-button place-order-button" disabled={!view.cart.canPlace || !cartTable || sessionTableId !== cartTable.id} onClick={requestPlaceOrder}>Place order</button>
       {message && <p className="error-text" role="status">{message}</p>}
+      {confirmDeliveryOpen && <div className="guest-overlay-backdrop" role="presentation"><section className="guest-overlay-panel delivery-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="delivery-confirm-title"><h2 id="delivery-confirm-title">Confirm delivery table</h2><p>Your food will be delivered to <strong>{cartTable?.name}</strong> (table {cartTableNumber}). Is this correct?</p><p>You can change the table number before placing the order. Tables may have other guests ordering too.</p><div className="workspace-actions"><button type="button" className="primary-button" onClick={acceptDeliveryTable}>Yes, this is my table</button><button type="button" className="quiet-button" onClick={() => setConfirmDeliveryOpen(false)}>Check number</button></div></section></div>}
     </section>}
 
     {activeStage === 'placed' && confirmation && <section className="placed-screen waiting-screen" aria-labelledby="placed-title" aria-live="polite">
@@ -531,11 +539,9 @@ export function GuestMenu() {
     {sheet && activeStage === 'menu' && <div className="sheet-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setSheetId(undefined) }}>
       <section className="dish-sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
         <button className="close-button" type="button" aria-label="Back to menu" onClick={() => setSheetId(undefined)}>← Back</button>
-        <DishIllustration /><p className="eyebrow">{sheet.categoryName}</p><h2 id="sheet-title">{sheet.item.name}</h2><p className="sheet-description">{sheet.item.description}</p>
-        <p className="sheet-price">{formatMoney(sheet.item.price, sheet.currency)} <span>· {sheet.item.prepMinutes} min</span></p>
-        {sheet.item.allergens?.length ? <p className="sheet-meta">Allergens: {sheet.item.allergens.join(', ')}</p> : null}
-        {sheet.item.spice && <p className="sheet-meta">Spice: {sheet.item.spice}</p>}
-        {sheet.item.halfPrice && <fieldset className="size-options"><legend>Serving size</legend><label><input type="radio" name="serving-size" checked={sheetHalf} onChange={() => setSheetHalf(true)} />Half · {formatMoney(sheet.item.halfPrice, sheet.currency)}</label><label><input type="radio" name="serving-size" checked={!sheetHalf} onChange={() => setSheetHalf(false)} />Full · {formatMoney(sheet.item.price, sheet.currency)}</label></fieldset>}
+        <DishIllustration name={sheet.item.name} image={sheet.item.image} large /><p className="eyebrow">{sheet.categoryName}</p><div className="sheet-title-row"><h2 id="sheet-title">{sheet.item.name}</h2><strong className="sheet-price">{formatMoney(sheet.item.price, sheet.currency)}</strong></div><p className="sheet-description">{sheet.item.description}</p>
+        <div className="dish-facts"><div className="dish-fact"><span>Allergens</span><strong>{sheet.item.allergens?.length ? sheet.item.allergens.join(', ') : 'None listed'}</strong></div><div className="dish-fact"><span>Spice</span><strong>{sheet.item.spice ? <>{'🌶'.repeat(sheet.item.spice === 'Hot' ? 3 : sheet.item.spice === 'Medium' ? 2 : 1)} {sheet.item.spice}</> : 'Not spicy'}</strong></div></div>
+        {sheet.item.halfPrice && <fieldset className="size-options"><legend>Size</legend><label><input type="radio" name="serving-size" checked={sheetHalf} onChange={() => setSheetHalf(true)} />Half · {formatMoney(sheet.item.halfPrice, sheet.currency)}</label><label><input type="radio" name="serving-size" checked={!sheetHalf} onChange={() => setSheetHalf(false)} />Full · {formatMoney(sheet.item.price, sheet.currency)}</label></fieldset>}
         <button className="primary-button" type="button" onClick={() => { addItem(sheet.item.id, sheetHalf && Boolean(sheet.item.halfPrice)); setSheetId(undefined) }}>Add to order</button>
       </section>
     </div>}

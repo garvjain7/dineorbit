@@ -217,7 +217,7 @@ export function selectManagerDashboard(state: AppState, staffId: string | undefi
     warningTickets,
     lateTickets,
     topDishes: [...itemTotals.entries()].map(([id, dish]) => ({ id, ...dish })).sort((left, right) => right.quantity - left.quantity || left.name.localeCompare(right.name)).slice(0, 3),
-    averagePrepMinutes: completedToday.length ? completedToday.reduce((sum, ticket) => sum + ((ticket.doneAt! - ticket.startedAt) / 60_000), 0) / completedToday.length : undefined,
+    averagePrepMinutes: completedToday.length ? completedToday.reduce((sum, ticket) => sum + ((ticket.doneAt! - ticket.startedAt) / 60_000), 0) / completedToday.length * state.settings.demo.speed : undefined,
     averageRating: ratings.length ? ratings.reduce((sum, visit) => sum + visit.rated!, 0) / ratings.length : undefined,
     ratingCount: ratings.length,
     currency: state.settings.currency,
@@ -245,14 +245,14 @@ export const selectKitchenForStaff = (state: AppState, staffId: string | undefin
     const warning = !done && !late && elapsedMs * state.settings.demo.speed >= state.settings.kitchen.warnMin * 60_000
     return {
       key: ticket.id, tableName: state.tables[ticket.tableId]?.name ?? '', orderNumber: order?.orderNo,
-      done, elapsedLabel: formatElapsed(elapsedMs), urgency: done ? 'ready' as const : late ? 'late' as const : warning ? 'warning' as const : 'normal' as const,
+      done, elapsedLabel: formatElapsed(elapsedMs), instructions: [...new Set(ticket.itemIds.map(id => order?.items.find(item => item.id === id)?.instructions?.trim()).filter((value): value is string => Boolean(value)))].join(' · '), urgency: done ? 'ready' as const : late ? 'late' as const : warning ? 'warning' as const : 'normal' as const,
       urgencyLabel: done ? 'Ready' : late ? 'Running late' : warning ? 'Needs attention' : 'In preparation',
-      items: ticket.itemIds.map(itemId => order?.items.find(item => item.id === itemId && item.status === 'active')).filter((item): item is NonNullable<typeof item> => Boolean(item)).map(item => ({ id: item.id, itemId: item.itemId, label: `${item.quantity} × ${item.name}`, available: Boolean(state.menu[item.itemId]?.available) })),
+      items: ticket.itemIds.map(itemId => order?.items.find(item => item.id === itemId && item.status === 'active')).filter((item): item is NonNullable<typeof item> => Boolean(item)).map(item => ({ id: item.id, itemId: item.itemId, label: `${item.quantity} × ${item.name}`, instructions: item.instructions, available: Boolean(state.menu[item.itemId]?.available) })),
     }
   }).filter(ticket => ticket.items.length > 0) }))
 }
 export type GuestMenuView = {
-  table?: { id: string; name: string }
+  table?: { id: string; name: string; tableNumber?: number }
   restaurantName: string
   currency: AppState['settings']['currency']
   categories: AppState['settings']['categories']
@@ -555,7 +555,7 @@ export function selectRewardsBalance(state: AppState, dinerId: string): number {
 }
 
 export function roleCan(role: Role, path: string): boolean {
-  if (role === 'Admin') return path === '/admin' || path.startsWith('/admin/') || ['/manager', '/manager/menu', '/manager/tables', '/manager/stations', '/manager/settings', '/manager/staff', '/staff/floor'].includes(path)
+  if (role === 'Admin') return path === '/admin' || path.startsWith('/admin/') || ['/manager', '/manager/menu', '/manager/tables', '/manager/stations', '/manager/settings', '/manager/staff'].includes(path)
   const routes: Record<Role, string[]> = {
     Guest: ['/t/', '/menu'], Admin: ['/admin'], Manager: ['/manager', '/manager/menu', '/manager/tables', '/manager/stations', '/staff/floor'],
     Waiter: ['/staff', '/staff/floor'], Cook: ['/kitchen'],

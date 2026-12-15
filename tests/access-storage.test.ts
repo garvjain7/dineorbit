@@ -65,6 +65,14 @@ describe('event storage', () => {
     expect(store.read()).toHaveLength(30)
   })
 
+  it('clears persisted demo activity after 24 hours', () => {
+    const storage = new MemoryStorage()
+    storage.setItem(`${EVENT_KEY_PREFIX}old`, JSON.stringify({ id: 'old', ts: Date.now() - 24 * 60 * 60 * 1000 - 1, actorId: 'guest', type: 'RESET' }))
+    const store = createEventStore(storage)
+    expect(store.read().map(event => event.type)).toEqual(['RESET'])
+    expect(storage.length).toBe(0)
+  })
+
   it('does not sort and return the whole event log for every append', () => {
     const store = createEventStore(new MemoryStorage())
     const first: DomainEvent = { id: 'first', ts: 1, actorId: 'test', type: 'RESET' }

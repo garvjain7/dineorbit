@@ -58,7 +58,7 @@ describe('Manager dashboard selectors', () => {
     expect(dashboard.todaySales).toBe(total)
     expect(dashboard.todayOrderCount).toBe(1)
     expect(dashboard.topDishes).toEqual([{ id: firstDish.id, name: firstDish.name, quantity: 2 }])
-    expect(dashboard.averagePrepMinutes).toBeCloseTo(2)
+    expect(dashboard.averagePrepMinutes).toBeCloseTo(2 * seedData.settings.demo.speed)
     expect(dashboard.averageRating).toBe(5)
     expect(dashboard.ratingCount).toBe(1)
   })

@@ -43,5 +43,6 @@ export function validateStaff(account: Omit<StaffAccount, 'active'>): string[] {
   if (!account.password) errors.push('Password is required for the simulated login.')
   const roles: Role[] = ['Admin', 'Manager', 'Waiter', 'Cook']
   if (!roles.includes(account.role)) errors.push('Choose a valid staff role.')
+  if (account.role === 'Cook' && account.stationIds.length === 0) errors.push('Choose at least one kitchen station for a Cook.')
   return errors
 }

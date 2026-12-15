@@ -189,7 +189,7 @@ export function createDineOrbitStore(seed: SeedData = seedData, eventStore = cre
         const orderId = `order:${eventId}`
         const roundId = `round:${visit.id}:${visit.roundIds.length + 1}`
         if (visit.orderIds.length) emit(base('ROUND_ADDED', by, { visitId: visit.id, roundId }))
-        emit({ id: eventId, ts: Date.now(), actorId: by, type: 'ORDER_PLACED', tableId, visitId: visit.id, orderId, roundId, items: snapshotOrderLines(result, orderId) })
+        emit({ id: eventId, ts: Date.now(), actorId: by, type: 'ORDER_PLACED', tableId, visitId: visit.id, orderId, roundId, items: snapshotOrderLines(result, orderId, cart) })
         return { ok: true, value: orderId }
       },
       sendToKitchen(orderId, actorId) {
@@ -264,7 +264,7 @@ export function createDineOrbitStore(seed: SeedData = seedData, eventStore = cre
         const eventId = id()
         const orderId = `order:${eventId}`
         const roundId = visit.roundIds.at(-1) ?? `round:${visit.id}:1`
-        emit({ id: eventId, ts: Date.now(), actorId: by, type: 'ORDER_PLACED', tableId, visitId: visit.id, orderId, roundId, items: snapshotOrderLines(result, orderId) })
+        emit({ id: eventId, ts: Date.now(), actorId: by, type: 'ORDER_PLACED', tableId, visitId: visit.id, orderId, roundId, items: snapshotOrderLines(result, orderId, cart) })
         return { ok: true, value: orderId }
       },
       answerHelp(tableId, atTable, actorId) {

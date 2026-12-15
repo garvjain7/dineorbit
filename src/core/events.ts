@@ -14,8 +14,9 @@ export type EditableMenuItem = {
   allergens?: string[]
   spice?: 'Mild' | 'Medium' | 'Hot'
   halfPrice?: number
+  image?: string
 }
-export type MenuItem = EditableMenuItem & { available: boolean; archived: boolean }
+export type MenuItem = EditableMenuItem & { available: boolean; archived: boolean; image?: string }
 export type Table = { id: TableId; name: string; archived: boolean; qrRef?: string; tableNumber?: number }
 export type Station = { id: StationId; name: string; archived: boolean }
 export type Category = { id: string; name: string; archived: boolean }
@@ -59,6 +60,7 @@ export type OrderLineSnapshot = {
   half: boolean
   status: 'active' | 'cancelled' | 'voided'
   voidReason?: string
+  instructions?: string
 }
 export type Payment = { dinerId: string; amount: number; method: PaymentMethod; status: 'paid' | 'cash-pending'; actorId: string; ts: number }
 
