@@ -1,0 +1,107 @@
+import { useMemo, useState, type FormEvent } from 'react'
+import { Link, NavLink } from 'react-router-dom'
+import { validateSettings } from '../../core/validation'
+import type { RestaurantSettings, Role, StaffAccount } from '../../core/events'
+import { isLastActiveAdmin, validateStaffSave } from '../../core/access'
+import { selectStaffById } from '../../core/selectors'
+import { useDineOrbitStore } from '../../core/store'
+
+const roles: Role[] = ['Admin', 'Manager', 'Waiter', 'Cook']
+
+function AdminFrame({ title, children }: { title: string; children: React.ReactNode }) {
+  return <main className="staff-page admin-page"><header className="page-header staff-topbar"><div><p className="eyebrow">DineOrbit · Admin</p><h1>{title}</h1><p>Restaurant controls for this demo.</p></div><Link className="back-link" to="/admin">Admin home</Link></header><nav className="admin-nav" aria-label="Admin pages"><NavLink to="/admin" end>Overview</NavLink><NavLink to="/admin/settings">Restaurant settings</NavLink><NavLink to="/admin/demo">Demo controls</NavLink><NavLink to="/admin/staff">Staff accounts</NavLink></nav>{children}</main>
+}
+
+export function AdminHome() {
+  const identity = useDineOrbitStore(state => state.domain.settings.restaurantName)
+  return <AdminFrame title="Admin"><section className="admin-section"><p className="eyebrow">Restaurant</p><h2>{identity}</h2><p>Manage restaurant settings, the demo runtime, and staff accounts.</p><div className="admin-link-list"><Link to="/admin/settings"><strong>Restaurant settings</strong><span>Currency, charges, payment methods, Wi-Fi and kitchen timing</span></Link><Link to="/admin/demo"><strong>Demo controls</strong><span>Speed, ambient activity, autopilot and restart</span></Link><Link to="/admin/staff"><strong>Staff accounts</strong><span>View, add, edit and deactivate demo accounts</span></Link><Link to="/manager"><strong>Manager workspace</strong><span>Open floor, menu, tables and kitchen stations</span></Link></div></section></AdminFrame>
+}
+
+function csv(values: string[]): string { return values.join(', ') }
+function parseCsv(value: string): string[] { return value.split(',').map(item => item.trim()).filter(Boolean) }
+
+export function AdminSettings() {
+  const domain = useDineOrbitStore(state => state.domain)
+  const accountId = useDineOrbitStore(state => state.sessionAccountId)
+  const saveSettings = useDineOrbitStore(state => state.saveSettings)
+  const renameRestaurant = useDineOrbitStore(state => state.renameRestaurant)
+  const [draft, setDraft] = useState<RestaurantSettings>(() => structuredClone(domain.settings))
+  const [errors, setErrors] = useState<string[]>([])
+  const [notice, setNotice] = useState('')
+  const update = (patch: Partial<RestaurantSettings>) => setDraft(current => ({ ...current, ...patch }))
+  function submit(event: FormEvent) {
+    event.preventDefault(); setNotice('')
+    const validation = validateSettings(draft)
+    setErrors(validation)
+    if (validation.length) return
+    const result = saveSettings(draft, accountId)
+    if (!result.ok) { setNotice(result.error); return }
+    if (draft.restaurantName.trim() !== domain.settings.restaurantName) {
+      const renamed = renameRestaurant(draft.restaurantName, accountId)
+      if (!renamed.ok) { setNotice(renamed.error); return }
+    }
+    setErrors([]); setNotice('Restaurant settings saved. Guest menus and unpaid bills update live.')
+  }
+  return <AdminFrame title="Restaurant settings"><form className="admin-section admin-form" onSubmit={submit}>
+    <h2>Restaurant and currency</h2>
+    <label>Restaurant name<input value={draft.restaurantName} maxLength={80} onChange={event => update({ restaurantName: event.target.value })} /></label>
+    <div className="admin-field-grid"><label>Currency code<input value={draft.currency.code} maxLength={3} onChange={event => update({ currency: { ...draft.currency, code: event.target.value.toUpperCase() } })} /></label><label>Locale<input value={draft.currency.locale} onChange={event => update({ currency: { ...draft.currency, locale: event.target.value } })} /></label><label>Currency decimals<input type="number" min="0" max="4" step="1" value={draft.currency.decimals} onChange={event => update({ currency: { ...draft.currency, decimals: Number(event.target.value) } })} /></label></div>
+    <h2>Charges and payment</h2><div className="admin-field-grid"><label>Tax %<input type="number" min="0" max="100" step="0.1" value={draft.taxPercent} onChange={event => update({ taxPercent: Number(event.target.value) })} /></label><label>Service charge %<input type="number" min="0" max="100" step="0.1" value={draft.serviceChargePercent} onChange={event => update({ serviceChargePercent: Number(event.target.value) })} /></label><label>Tip options (%)<input value={csv(draft.tipOptions.map(String))} onChange={event => update({ tipOptions: parseCsv(event.target.value).map(Number) })} /></label><label>Payment methods<input value={csv(draft.paymentMethods)} onChange={event => update({ paymentMethods: parseCsv(event.target.value) })} /></label><label>Order number start<input type="number" min="1" step="1" value={draft.orderNumberStart} onChange={event => update({ orderNumberStart: Number(event.target.value) })} /></label></div>
+    <h2>Guest Wi-Fi</h2><div className="admin-field-grid"><label>Network name<input value={draft.wifi.name} onChange={event => update({ wifi: { ...draft.wifi, name: event.target.value } })} /></label><label>Network password<input value={draft.wifi.password} onChange={event => update({ wifi: { ...draft.wifi, password: event.target.value } })} /></label></div>
+    <h2>Kitchen timing</h2><div className="admin-field-grid"><label>Warn after (minutes)<input type="number" min="0" step="0.5" value={draft.kitchen.warnMin} onChange={event => update({ kitchen: { ...draft.kitchen, warnMin: Number(event.target.value) } })} /></label><label>Late after (minutes)<input type="number" min="0" step="0.5" value={draft.kitchen.lateMin} onChange={event => update({ kitchen: { ...draft.kitchen, lateMin: Number(event.target.value) } })} /></label></div>
+    {errors.length > 0 && <ul className="error-text" role="alert">{errors.map(error => <li key={error}>{error}</li>)}</ul>}{notice && <p className="admin-notice" role="status">{notice}</p>}<button className="primary-button" type="submit">Save settings</button>
+  </form></AdminFrame>
+}
+
+export function AdminDemo() {
+  const settings = useDineOrbitStore(state => state.domain.settings)
+  const accountId = useDineOrbitStore(state => state.sessionAccountId)
+  const saveSettings = useDineOrbitStore(state => state.saveSettings)
+  const resetDemo = useDineOrbitStore(state => state.resetDemo)
+  const [confirmReset, setConfirmReset] = useState(false)
+  const [notice, setNotice] = useState('')
+  function change(patch: Partial<RestaurantSettings['demo']>) {
+    const result = saveSettings({ ...settings, demo: { ...settings.demo, ...patch } }, accountId)
+    setNotice(result.ok ? 'Demo control updated.' : result.error)
+  }
+  return <AdminFrame title="Demo controls"><section className="admin-section admin-form"><h2>Demo behavior</h2><label>Presenter speed<select value={settings.demo.speed} onChange={event => change({ speed: Number(event.target.value) as 1 | 12 })}><option value={1}>1×</option><option value={12}>12×</option></select></label><label className="admin-toggle"><input type="checkbox" checked={settings.demo.ambientEnabled} onChange={event => change({ ambientEnabled: event.target.checked })} /> Ambient activity</label><p>Ambient guests create temporary activity from the configured tables and menu.</p><label className="admin-toggle"><input type="checkbox" checked={settings.demo.autopilot} onChange={event => change({ autopilot: event.target.checked })} /> Waiter and cook autopilot</label><p>Autopilot advances eligible demo orders while enabled.</p>{notice && <p className="admin-notice" role="status">{notice}</p>}</section><section className="admin-section admin-reset"><h2>Restart demo</h2><p>Restore seeded restaurant data and clear demo activity from this browser’s synced tabs.</p>{!confirmReset ? <button className="quiet-button" type="button" onClick={() => setConfirmReset(true)}>Reset demo…</button> : <div className="workspace-actions"><span>Reset all demo data?</span><button className="primary-button" type="button" onClick={() => { resetDemo(); setConfirmReset(false) }}>Confirm reset</button><button className="quiet-button" type="button" onClick={() => setConfirmReset(false)}>Cancel</button></div>}</section></AdminFrame>
+}
+
+type StaffDraft = Omit<StaffAccount, 'active'>
+const emptyStaff = (tenantId: string): StaffDraft => ({ id: `staff:${globalThis.crypto.randomUUID()}`, username: '', name: '', email: '', password: '', role: 'Waiter', tenantId, tableIds: [], stationIds: [] })
+function staffDraft(person: StaffAccount): StaffDraft {
+  return { id: person.id, username: person.username, name: person.name, email: person.email, password: person.password, role: person.role, tenantId: person.tenantId, tableIds: [...person.tableIds], stationIds: [...person.stationIds] }
+}
+
+export function AdminStaff() {
+  const domain = useDineOrbitStore(state => state.domain)
+  const accountId = useDineOrbitStore(state => state.sessionAccountId)
+  const saveStaff = useDineOrbitStore(state => state.saveStaff)
+  const removeStaff = useDineOrbitStore(state => state.removeStaff)
+  const admin = selectStaffById(domain, accountId)
+  const [draft, setDraft] = useState<StaffDraft>(() => emptyStaff(domain.tenantId))
+  const [editingId, setEditingId] = useState<string>()
+  const [errors, setErrors] = useState<string[]>([])
+  const [notice, setNotice] = useState('')
+  const staff = useMemo(() => Object.values(domain.staff).filter(person => person.tenantId === domain.tenantId).sort((a, b) => a.name.localeCompare(b.name)), [domain.staff, domain.tenantId])
+  function edit(person: StaffAccount) { setDraft(staffDraft(person)); setEditingId(person.id); setErrors([]); setNotice('') }
+  function submit(event: FormEvent) {
+    event.preventDefault(); setNotice('')
+    const validation = validateStaffSave(domain, draft); setErrors(validation)
+    if (validation.length) return
+    const result = saveStaff(draft, admin?.id)
+    setNotice(result.ok ? 'Staff account saved.' : result.error)
+    if (result.ok) { setDraft(emptyStaff(domain.tenantId)); setEditingId(undefined); setErrors([]) }
+  }
+  function toggle(person: StaffAccount) {
+    if (person.active) {
+      if (isLastActiveAdmin(domain, person.id)) { setNotice('The last active Admin cannot be deactivated.'); return }
+      const result = removeStaff(person.id, admin?.id); setNotice(result.ok ? `${person.name} deactivated.` : result.error)
+    } else {
+      const account = staffDraft(person)
+      const validation = validateStaffSave(domain, account); if (validation.length) { setNotice(validation.join(' ')); return }
+      const result = saveStaff(account, admin?.id); setNotice(result.ok ? `${person.name} activated.` : result.error)
+    }
+  }
+  return <AdminFrame title="Staff accounts"><section className="admin-section"><h2>Restaurant team</h2><p>Demo login, not secure. Accounts are stored in this browser prototype.</p><div className="admin-staff-list">{staff.map(person => <article className="admin-staff-row" key={person.id}><div><strong>{person.name}</strong><span>{person.role} · {person.username} · {person.active ? 'Active' : 'Inactive'}</span></div><button className="quiet-button" type="button" onClick={() => edit(person)}>Edit</button><button className="quiet-button" type="button" disabled={person.role === 'Admin' && person.active && isLastActiveAdmin(domain, person.id)} onClick={() => toggle(person)}>{person.active ? 'Deactivate' : 'Activate'}</button></article>)}</div></section><form className="admin-section admin-form" onSubmit={submit}><h2>{editingId ? 'Edit staff account' : 'Add staff account'}</h2><div className="admin-field-grid"><label>Name<input required value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))} /></label><label>User ID<input required autoComplete="off" value={draft.username} onChange={event => setDraft(current => ({ ...current, username: event.target.value }))} /></label><label>Email<input required type="email" value={draft.email} onChange={event => setDraft(current => ({ ...current, email: event.target.value }))} /></label><label>Password<input required autoComplete="new-password" value={draft.password} onChange={event => setDraft(current => ({ ...current, password: event.target.value }))} /></label><label>Role<select value={draft.role} onChange={event => setDraft(current => ({ ...current, role: event.target.value as Role }))}>{roles.map(role => <option key={role}>{role}</option>)}</select></label></div>{errors.length > 0 && <ul className="error-text" role="alert">{errors.map(error => <li key={error}>{error}</li>)}</ul>}{notice && <p className="admin-notice" role="status">{notice}</p>}<div className="workspace-actions"><button className="primary-button" type="submit">Save staff account</button>{editingId && <button className="quiet-button" type="button" onClick={() => { setDraft(emptyStaff(domain.tenantId)); setEditingId(undefined); setErrors([]) }}>Cancel edit</button>}</div></form></AdminFrame>
+}

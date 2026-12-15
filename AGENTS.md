@@ -23,7 +23,7 @@ future Admin controls, and overridable once by ?r=Name. No third-party logos any
 ## Roles (simulated login: client-side, demo only, never described as secure)
 | Role | Access |
 | Guest | /t/:table, no login |
-| Admin | /admin only in this phase; Admin controls and access to other staff screens are deferred |
+| Admin | /admin settings, demo controls, and staff; read/write access to manager floor, menu, tables, and stations |
 | Manager | floor, strip, menu, tables, stations, void items. No settings, no staff accounts |
 | Waiter | inbox, floor, edit/cancel before send, void after send, manual order, answer help, mark served, confirm cash |
 | Cook | kitchen screen, mark ticket done, mark dish unavailable |

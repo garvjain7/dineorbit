@@ -18,6 +18,7 @@ export function OwnerPanel() {
   const management = selectOwnerManagement(domain)
   const identity = selectWorkspaceIdentity(domain, sessionAccountId)
   const [prices, setPrices] = useState<Record<string, string>>({})
+  const [dishDetails, setDishDetails] = useState<Record<string, { name: string; description: string; allergens: string; spice: string; halfPrice: string; categoryId: string }>>({})
   const [name, setName] = useState('')
   const [status, setStatus] = useState('')
   const firstCategory = management.categories[0]?.id ?? ''
@@ -30,6 +31,14 @@ export function OwnerPanel() {
     const result = editDish({ id: item.id, name: item.name, description: item.description, allergens: item.allergens, spice: item.spice, halfPrice: item.halfPrice, price, categoryId: item.categoryId, stationId: item.stationId, prepMinutes: item.prepMinutes })
     setStatus(result.ok ? `${item.name} saved.` : result.error)
   }
+ function saveDetails(item: typeof management.dishes[number], draft: NonNullable<typeof dishDetails[string]>) {
+   const halfPrice = draft.halfPrice.trim() ? parseMajorAmount(draft.halfPrice, management.currency) : undefined
+   if (!draft.name.trim()) { setStatus('Dish name is required.'); return }
+   if (draft.halfPrice.trim() && !halfPrice) { setStatus('Enter a valid half price.'); return }
+   const allergens = draft.allergens.split(',').map(value => value.trim()).filter(Boolean)
+   const result = editDish({ id: item.id, name: draft.name.trim(), description: draft.description.trim() || undefined, allergens, spice: draft.spice ? draft.spice as EditableMenuItem['spice'] : undefined, halfPrice, price: item.price, categoryId: draft.categoryId, stationId: item.stationId, prepMinutes: item.prepMinutes })
+   setStatus(result.ok ? `${draft.name.trim()} details saved.` : result.error)
+ }
  function submitNewDish(event: FormEvent) {
    event.preventDefault()
    const price = parseMajorAmount(newDish.price, management.currency)
@@ -46,9 +55,11 @@ export function OwnerPanel() {
    {identity?.role === 'Admin' && <section className="owner-section" aria-labelledby="rename-title"><h2 id="rename-title">Restaurant name</h2><form className="inline-form" onSubmit={event => { event.preventDefault(); const result = renameRestaurant(name); setStatus(result.ok ? 'Restaurant name updated.' : result.error) }}><label className="sr-only" htmlFor="restaurant-name">Restaurant name</label><input id="restaurant-name" value={name} onChange={event => setName(event.target.value)} placeholder="New restaurant name" /><button type="submit">Save name</button></form></section>}
    <section className="owner-section" aria-labelledby="menu-title"><h2 id="menu-title">Menu</h2><div className="owner-dishes">{management.dishes.map((item, index) => {
      const fieldId = `menu-price-${index}`
+     const details = dishDetails[item.id] ?? { name: item.name, description: item.description ?? '', allergens: item.allergens?.join(', ') ?? '', spice: item.spice ?? '', halfPrice: item.halfPrice === undefined ? '' : String(item.halfPrice / (10 ** management.currency.decimals)), categoryId: item.categoryId }
+     const updateDetails = (patch: Partial<typeof details>) => setDishDetails(current => ({ ...current, [item.id]: { ...details, ...patch } }))
      return <article className={`owner-dish${item.archived ? ' is-archived' : ''}`} key={item.id}>
        <div className="dish-copy"><h3>{item.name}</h3><p>{item.categoryName} · {item.stationName} · {item.prepMinutes} min</p><p>{item.archived ? 'Archived' : item.available ? 'Available' : 'Unavailable'}</p></div>
-       {!item.archived && <div className="dish-edit"><label className="sr-only" htmlFor={fieldId}>Price for {item.name}</label><input id={fieldId} data-testid="menu-price" type="number" min={1 / (10 ** management.currency.decimals)} step={1 / (10 ** management.currency.decimals)} value={prices[item.id] ?? String(item.price / (10 ** management.currency.decimals))} onChange={event => setPrices(current => ({ ...current, [item.id]: event.target.value }))} /><span>{formatMoney(item.price, management.currency)}</span><button type="button" onClick={() => savePrice(item)}>Save price</button><button type="button" className="quiet-button" onClick={() => setAvailability(item.id, !item.available)}>{item.available ? 'Mark unavailable' : 'Mark available'}</button><button type="button" className="quiet-button" onClick={() => archiveDish(item.id)}>Archive</button></div>}
+       {!item.archived && <><div className="dish-details-edit"><label>Dish name<input value={details.name} onChange={event => updateDetails({ name: event.target.value })} maxLength={100} /></label><label>Description<textarea value={details.description} onChange={event => updateDetails({ description: event.target.value })} maxLength={400} rows={2} /></label><label>Allergens, separated by commas<input value={details.allergens} onChange={event => updateDetails({ allergens: event.target.value })} placeholder="Dairy, nuts" /></label><div className="dish-details-fields"><label>Spice<select value={details.spice} onChange={event => updateDetails({ spice: event.target.value })}><option value="">Not specified</option><option value="Mild">Mild</option><option value="Medium">Medium</option><option value="Hot">Hot</option></select></label><label>Half price (optional)<input type="number" min={1 / (10 ** management.currency.decimals)} step={1 / (10 ** management.currency.decimals)} value={details.halfPrice} onChange={event => updateDetails({ halfPrice: event.target.value })} /></label><label>Category<select value={details.categoryId} onChange={event => updateDetails({ categoryId: event.target.value })}>{management.categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label></div><button type="button" className="quiet-button" onClick={() => saveDetails(item, details)}>Save details</button></div><div className="dish-edit"><label className="sr-only" htmlFor={fieldId}>Price for {item.name}</label><input id={fieldId} data-testid="menu-price" type="number" min={1 / (10 ** management.currency.decimals)} step={1 / (10 ** management.currency.decimals)} value={prices[item.id] ?? String(item.price / (10 ** management.currency.decimals))} onChange={event => setPrices(current => ({ ...current, [item.id]: event.target.value }))} /><span>{formatMoney(item.price, management.currency)}</span><button type="button" onClick={() => savePrice(item)}>Save price</button><button type="button" className="quiet-button" onClick={() => setAvailability(item.id, !item.available)}>{item.available ? 'Mark unavailable' : 'Mark available'}</button><button type="button" className="quiet-button" onClick={() => archiveDish(item.id)}>Archive</button></div></>}
      </article>
    })}</div></section>
    <section className="owner-section" aria-labelledby="add-title"><h2 id="add-title">Add a dish</h2><form className="add-dish-form" onSubmit={submitNewDish}>

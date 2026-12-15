@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { formatMoney } from '../../core/money'
 import { subscribeToClock } from '../../core/clock'
-import { selectActiveStations, selectFloorMapForStaff, selectKitchenForStaff, selectManagerSummary, selectStaffById, selectStaffDirectory, selectWaiterDesk, selectWorkspaceIdentity } from '../../core/selectors'
+import { selectActiveStations, selectFloorMapForStaff, selectKitchenForStaff, selectManagerDashboard, selectManagerSummary, selectManagerTables, selectStaffById, selectStaffDirectory, selectWaiterDesk, selectWorkspaceIdentity } from '../../core/selectors'
 import type { selectFloorMapForStaff as FloorMapSelector } from '../../core/selectors'
 import { useDineOrbitStore } from '../../core/store'
 import { LiveUpdateToast } from '../../ui/LiveUpdateToast'
+
+const ManagerMetrics = lazy(() => import('./ManagerMetrics').then(module => ({ default: module.ManagerMetrics })))
 
 function landingPath(role: string): string {
   if (role === 'Admin') return '/admin'
@@ -38,6 +40,8 @@ export function StaffWorkspace({ view }: { view: 'waiter' | 'kitchen' | 'manager
   const setAvailability = useDineOrbitStore(state => state.setAvailability)
   const saveStation = useDineOrbitStore(state => state.saveStation)
   const removeStation = useDineOrbitStore(state => state.removeStation)
+  const saveTable = useDineOrbitStore(state => state.saveTable)
+  const removeTable = useDineOrbitStore(state => state.removeTable)
   const [notice, setNotice] = useState('')
   const [manualTableId, setManualTableId] = useState('')
   const [manualItemId, setManualItemId] = useState('')
@@ -47,12 +51,16 @@ export function StaffWorkspace({ view }: { view: 'waiter' | 'kitchen' | 'manager
   const [selectedOrderId, setSelectedOrderId] = useState<string>()
   const [selectedTableId, setSelectedTableId] = useState<string>()
   const [newStationName, setNewStationName] = useState('')
+  const [newTableName, setNewTableName] = useState('')
+  const [newTableNumber, setNewTableNumber] = useState('')
+  const [tableDrafts, setTableDrafts] = useState<Record<string, { name: string; tableNumber: string }>>({})
   useEffect(() => subscribeToClock(setClockNow), [])
   const staff = selectStaffById(domain, sessionAccountId)
   const identity = selectWorkspaceIdentity(domain, sessionAccountId)
   if (!staff?.active || !identity) return null
 
   const routeAllowed = (staff.role === 'Manager' && ['manager', 'tables', 'stations'].includes(view))
+    || (staff.role === 'Admin' && ['manager', 'tables', 'stations'].includes(view))
     || (staff.role === 'Waiter' && view === 'waiter')
     || (staff.role === 'Cook' && view === 'kitchen')
   if (!routeAllowed) return <main className="staff-page"><section className="owner-section"><h1>Access not available</h1><p>Your staff account does not have access to this page.</p><button className="quiet-button" type="button" onClick={() => navigate(landingPath(staff.role))}>Go to your work area</button><button className="switch-account" type="button" onClick={() => { signOut(); navigate('/login') }}>Switch account</button></section></main>
@@ -61,6 +69,8 @@ export function StaffWorkspace({ view }: { view: 'waiter' | 'kitchen' | 'manager
   const selectedFloorTable = floorMap.tables.find(entry => entry.table.id === selectedTableId) ?? floorMap.tables[0]
   const columns = selectKitchenForStaff(domain, staff.id, clockNow)
   const manager = selectManagerSummary(domain, staff.id)
+  const managerDashboard = selectManagerDashboard(domain, staff.id, clockNow)
+  const managerTables = selectManagerTables(domain)
   const directory = selectStaffDirectory(domain)
   const waiterDesk = selectWaiterDesk(domain, staff.id, clockNow)
   const selectedOrder = waiterDesk.orders.find(order => order.id === selectedOrderId) ?? waiterDesk.orders[0]
@@ -68,6 +78,11 @@ export function StaffWorkspace({ view }: { view: 'waiter' | 'kitchen' | 'manager
   const backPath = view === 'waiter' ? tab === 'floor' ? '/staff' : '/menu' : view === 'manager' ? '/menu' : view === 'tables' || view === 'stations' ? '/manager' : '/menu'
   const backLabel = view === 'waiter' && tab === 'floor' ? 'Back to inbox' : view === 'manager' || view === 'kitchen' ? 'Back to guest menu' : 'Back to manager home'
   function signOutNow() { signOut(); navigate('/login', { replace: true }) }
+  function parsedTableNumber(value: string): number | undefined | null {
+    if (!value.trim()) return undefined
+    const number = Number(value)
+    return Number.isSafeInteger(number) && number > 0 ? number : null
+  }
 
   return <main className="staff-page">
     <LiveUpdateToast role={staff.role} staffId={staff.id} />
@@ -97,10 +112,11 @@ export function StaffWorkspace({ view }: { view: 'waiter' | 'kitchen' | 'manager
       <nav className="manager-links" aria-label="Manager pages"><Link to="/manager/menu">Menu controls</Link><Link to="/manager/tables">Tables and floor</Link><Link to="/manager/stations">Kitchen stations</Link>{staff.role === 'Admin' && <><Link to="/manager/settings">Restaurant settings</Link><Link to="/manager/staff">Staff accounts</Link></>}</nav>
       <section className="owner-section"><h2>Floor map</h2><ManagerFloorMap tables={floorMap.tables} selected={floorMap.tables.find(entry => entry.table.id === selectedTableId) ?? floorMap.tables[0]} onSelect={setSelectedTableId} /></section>
       <section className="owner-section"><h2>Live orders</h2><p>{manager.orders} orders · {formatMoney(manager.sales, manager.currency)} in active and paid bills</p></section>
+      <Suspense fallback={<section className="owner-section" aria-live="polite">Loading today’s metrics…</section>}><ManagerMetrics dashboard={managerDashboard} /></Suspense>
       <section className="owner-section" aria-label="Recent guest ratings"><h2>Guest ratings</h2>{manager.ratings.length ? <ul>{manager.ratings.slice(0, 8).map((rating, index) => <li key={`${rating.ratedAt}-${rating.tableName}-${index}`}>{rating.tableName} · {rating.stars} of 5 stars</li>)}</ul> : <p>No guest ratings yet.</p>}</section>
     </>}
 
-    {view === 'tables' && <><section className="owner-section"><h2>Floor map</h2><ManagerFloorMap tables={floorMap.tables} selected={floorMap.tables.find(entry => entry.table.id === selectedTableId) ?? floorMap.tables[0]} onSelect={setSelectedTableId} /></section><p className="workspace-empty">Table editing controls will be added here.</p></>}
+    {view === 'tables' && <><section className="owner-section"><h2>Floor map</h2><ManagerFloorMap tables={floorMap.tables} selected={floorMap.tables.find(entry => entry.table.id === selectedTableId) ?? floorMap.tables[0]} onSelect={setSelectedTableId} /></section><section className="owner-section" aria-labelledby="table-management-title"><h2 id="table-management-title">Table management</h2><p>Table numbers are optional. Tables without one keep using their current position in the active table list.</p><form className="add-dish-form table-add-form" onSubmit={event => { event.preventDefault(); const tableNumber = parsedTableNumber(newTableNumber); if (tableNumber === null) { setNotice('Table number must be a positive whole number.'); return } const result = saveTable({ id: `table:${globalThis.crypto.randomUUID()}`, name: newTableName.trim(), ...(tableNumber === undefined ? {} : { tableNumber }) }, staff.id); setNotice(result.ok ? 'Table added.' : result.error); if (result.ok) { setNewTableName(''); setNewTableNumber('') } }}><label>Table name<input value={newTableName} onChange={event => setNewTableName(event.target.value)} maxLength={50} required /></label><label>Table number (optional)<input type="number" min="1" step="1" value={newTableNumber} onChange={event => setNewTableNumber(event.target.value)} /></label><button type="submit">Add table</button></form><div className="table-management-list">{managerTables.filter(table => !table.archived).map(table => { const draft = tableDrafts[table.id] ?? { name: table.name, tableNumber: table.tableNumber?.toString() ?? '' }; return <form className="table-management-row" key={table.id} onSubmit={event => { event.preventDefault(); const tableNumber = parsedTableNumber(draft.tableNumber); if (tableNumber === null) { setNotice('Table number must be a positive whole number.'); return } const result = saveTable({ id: table.id, name: draft.name.trim(), ...(tableNumber === undefined ? {} : { tableNumber }) }, staff.id); setNotice(result.ok ? `${table.name} saved.` : result.error) }}><label>Table name<input value={draft.name} maxLength={50} required onChange={event => setTableDrafts(current => ({ ...current, [table.id]: { ...draft, name: event.target.value } }))} /></label><label>Table number<input aria-label={`Table number for ${table.name}`} type="number" min="1" step="1" value={draft.tableNumber} onChange={event => setTableDrafts(current => ({ ...current, [table.id]: { ...draft, tableNumber: event.target.value } }))} /></label><span className="table-qr-reference">QR: {table.qrRef}</span><button type="submit" className="quiet-button">Save table</button><button type="button" className="quiet-button" onClick={() => { const result = removeTable(table.id, staff.id); setNotice(result.ok ? `${table.name} archived.` : result.error) }}>Archive</button></form> })}</div>{managerTables.some(table => table.archived) && <details className="archived-table-list"><summary>Archived tables ({managerTables.filter(table => table.archived).length})</summary>{managerTables.filter(table => table.archived).map(table => <p key={table.id}>{table.name}{table.tableNumber ? ` · #${table.tableNumber}` : ''}</p>)}</details>}</section></>}
     {view === 'stations' && <><section className="owner-section"><h2>Kitchen stations</h2><form className="inline-form" onSubmit={event => { event.preventDefault(); const name = newStationName.trim(); if (!name) return; const result = saveStation({ id: `station:${globalThis.crypto.randomUUID()}`, name }, staff.id); setNotice(result.ok ? 'Station added.' : result.error); if (result.ok) setNewStationName('') }}><label>Station name<input value={newStationName} onChange={event => setNewStationName(event.target.value)} maxLength={60} /></label><button type="submit">Add station</button></form>{selectActiveStations(domain).map(station => <article className="workspace-row" key={station.id}><strong>{station.name}</strong><button type="button" className="quiet-button" onClick={() => { const result = removeStation(station.id, staff.id); setNotice(result.ok ? `${station.name} removed.` : result.error) }}>Remove</button></article>)}</section></>}
     {view === 'settings' && <section className="owner-section"><h2>Restaurant settings</h2><p>{identity.restaurantName}</p><p>{identity.currency.code} · {identity.currency.locale}</p><p>Restaurant options update the guest menu and active bills.</p></section>}
     {view === 'staff' && <section className="workspace-list">{directory.map((account, index) => <article className="workspace-row" key={`${account.role}-${account.name}-${index}`}><p className="eyebrow">{account.role}</p><h2>{account.name}</h2></article>)}</section>}

@@ -5,7 +5,7 @@ import { seedData } from '../data/seed'
 
 export type Order = { id: string; orderNo: number; visitId: string; roundId: string; tableId: string; items: OrderLineSnapshot[]; createdAt: number; actorId: string; sentAt?: number; servedAt?: number }
 export type Ticket = { id: string; orderId: string; visitId: string; roundId: string; tableId: string; stationId: string; itemIds: string[]; startedAt: number; doneAt?: number }
-export type Visit = { id: string; tableId: string; status: 'open' | 'closed'; startedAt: number; startedBy: string; closedAt?: number; clearedAt?: number; diningFinishedAt?: number; orderIds: string[]; roundIds: string[]; diners: { id: string; name: string }[]; shares: { dinerId: string; weight: number }[]; tipPercent: number; payments: { dinerId: string; amount: number; method: string; status: 'paid' | 'cash-pending'; actorId: string; ts: number }[]; email?: string; rated?: number; billFrozen?: { subtotal: number; serviceCharge: number; tax: number; total: number; tipPercent: number; restaurantName: string } }
+export type Visit = { id: string; tableId: string; status: 'open' | 'closed'; startedAt: number; startedBy: string; closedAt?: number; clearedAt?: number; diningFinishedAt?: number; orderIds: string[]; roundIds: string[]; diners: { id: string; name: string }[]; shares: { dinerId: string; weight: number }[]; tipPercent: number; payments: { dinerId: string; amount: number; method: string; status: 'paid' | 'cash-pending'; actorId: string; ts: number }[]; email?: string; rated?: number; ratedAt?: number; billFrozen?: { subtotal: number; serviceCharge: number; tax: number; total: number; tipPercent: number; restaurantName: string } }
 export type HelpRequest = { tableId: string; kind: 'call' | 'water' | 'napkins' | 'bill'; status: 'called' | 'on-way'; staffId?: string; ts: number }
 export type AppState = {
   tenantId: string
@@ -35,6 +35,10 @@ export function initialState(seed: SeedData = seedData): AppState {
 }
 
 const compareVersion = (ts: number, id: string, previous: { ts: number; id: string } | undefined): boolean => !previous || ts > previous.ts || (ts === previous.ts && id > previous.id)
+export function isTableNumberInUse(state: AppState, tableId: string, tableNumber: number): boolean {
+  const activeTables = Object.values(state.tables).filter(table => !table.archived)
+  return activeTables.some((table, index) => table.id !== tableId && (table.tableNumber ?? index + 1) === tableNumber)
+}
 const acceptEdit = (state: AppState, next: AppState, key: string, event: DomainEvent): boolean => {
   if (!compareVersion(event.ts, event.id, state.edits[key])) return false
   next.edits = { ...state.edits, [key]: { ts: event.ts, id: event.id } }
@@ -234,7 +238,7 @@ export function reducer(state: AppState, event: DomainEvent): AppState {
     case 'RATED': {
       const visit = state.visits[event.visitId]
       if (!visit || visit.rated !== undefined || !Number.isInteger(event.stars) || event.stars < 1 || event.stars > 5) return state
-      next.visits = { ...state.visits, [visit.id]: { ...visit, rated: event.stars } }
+      next.visits = { ...state.visits, [visit.id]: { ...visit, rated: event.stars, ratedAt: event.ts } }
       break
     }
     case 'MENU_ITEM_SAVED': {
@@ -261,6 +265,8 @@ export function reducer(state: AppState, event: DomainEvent): AppState {
     case 'TABLE_SAVED': {
       if (!acceptEdit(state, next, `table:${event.table.id}`, event)) return state
       if (!event.table.id.trim() || !event.table.name.trim() || state.tables[event.table.id]?.archived) return state
+      if (event.table.tableNumber !== undefined && (!Number.isSafeInteger(event.table.tableNumber) || event.table.tableNumber < 1)) return state
+      if (event.table.tableNumber !== undefined && isTableNumberInUse(state, event.table.id, event.table.tableNumber)) return state
       next.tables = { ...state.tables, [event.table.id]: { ...event.table, archived: false } }
       break
     }

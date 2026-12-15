@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { DomainEvent, EditableMenuItem, RestaurantSettings, SeedData, StaffAccount, TableId } from './events'
 import type { AppState } from './reducer'
-import { initialState, reducer, replay } from './reducer'
+import { initialState, isTableNumberInUse, reducer, replay } from './reducer'
 import { createEventStore, type EventStore } from './storage'
 import { selectCart, snapshotOrderLines, validateItem, type CartLine } from './menu'
 import { selectShareAmounts } from './selectors'
@@ -18,7 +18,7 @@ type StoreShape = {
   editDish: (item: EditableMenuItem, actorId?: string) => ActionResult
   setAvailability: (itemId: string, available: boolean, actorId?: string) => ActionResult
   archiveDish: (itemId: string, actorId?: string) => ActionResult
-  saveTable: (table: { id: string; name: string }, actorId?: string) => ActionResult
+  saveTable: (table: { id: string; name: string; tableNumber?: number }, actorId?: string) => ActionResult
   removeTable: (tableId: string, actorId?: string) => ActionResult
   saveStation: (station: { id: string; name: string }, actorId?: string) => ActionResult
   removeStation: (stationId: string, actorId?: string) => ActionResult
@@ -64,6 +64,11 @@ export function createDineOrbitStore(seed: SeedData = seedData, eventStore = cre
       return can(account.role, capability)
     }
     const base = (type: DomainEvent['type'], actorId: string, payload: Record<string, unknown> = {}): DomainEvent => ({ id: id(), ts: Date.now(), actorId, type, ...payload } as DomainEvent)
+    const editBase = (type: DomainEvent['type'], actorId: string, key: string, payload: Record<string, unknown> = {}): DomainEvent => {
+      const event = base(type, actorId, payload)
+      const last = get().domain.edits[key]
+      return { ...event, ts: Math.max(event.ts, (last?.ts ?? -1) + 1) }
+    }
     return {
       domain: initial,
       sessionAccountId: getSessionAccountId(),
@@ -82,7 +87,7 @@ export function createDineOrbitStore(seed: SeedData = seedData, eventStore = cre
         const errors = validateItem(item, get().domain)
         if (errors.length) return { ok: false, error: errors.join(' ') }
         if (get().domain.menu[item.id]) return { ok: false, error: 'That menu item already exists.' }
-        emit(base('MENU_ITEM_SAVED', by, { item }))
+        emit(editBase('MENU_ITEM_SAVED', by, `menu:${item.id}`, { item }))
         return { ok: true, value: undefined }
       },
       editDish(item, actorId) {
@@ -91,31 +96,33 @@ export function createDineOrbitStore(seed: SeedData = seedData, eventStore = cre
         if (!get().domain.menu[item.id] || get().domain.menu[item.id]?.archived) return { ok: false, error: 'This menu item is no longer available to edit.' }
         const errors = validateItem(item, get().domain)
         if (errors.length) return { ok: false, error: errors.join(' ') }
-        emit(base('MENU_ITEM_SAVED', by, { item }))
+        emit(editBase('MENU_ITEM_SAVED', by, `menu:${item.id}`, { item }))
         return { ok: true, value: undefined }
       },
       setAvailability(itemId, available, actorId) {
         const by = actor(actorId)
         if (!authorized(by, 'mark-unavailable') && !authorized(by, 'menu-edit')) return { ok: false, error: 'This role cannot change item availability.' }
-        emit(base('ITEM_AVAILABILITY_SET', by, { itemId, available })); return { ok: true, value: undefined }
+        emit(editBase('ITEM_AVAILABILITY_SET', by, `menu:${itemId}`, { itemId, available })); return { ok: true, value: undefined }
       },
       archiveDish(itemId, actorId) {
         const by = actor(actorId)
         if (!authorized(by, 'menu-edit')) return { ok: false, error: 'This role cannot archive menu items.' }
-        emit(base('MENU_ITEM_REMOVED', by, { itemId })); return { ok: true, value: undefined }
+        emit(editBase('MENU_ITEM_REMOVED', by, `menu:${itemId}`, { itemId })); return { ok: true, value: undefined }
       },
       saveTable(table, actorId) {
         const by = actor(actorId)
         if (!authorized(by, 'table-edit')) return { ok: false, error: 'This role cannot edit tables.' }
         if (!table.id.trim() || !table.name.trim()) return { ok: false, error: 'Table id and name are required.' }
+        if (table.tableNumber !== undefined && (!Number.isSafeInteger(table.tableNumber) || table.tableNumber < 1)) return { ok: false, error: 'Table number must be a positive whole number.' }
+        if (table.tableNumber !== undefined && isTableNumberInUse(get().domain, table.id, table.tableNumber)) return { ok: false, error: 'That table number is already in use.' }
         const qrRef = get().domain.tables[table.id]?.qrRef ?? `seat-${id()}`
-        emit(base('TABLE_SAVED', by, { table: { ...table, qrRef } })); return { ok: true, value: undefined }
+        emit(editBase('TABLE_SAVED', by, `table:${table.id}`, { table: { ...table, qrRef } })); return { ok: true, value: undefined }
       },
       removeTable(tableId, actorId) {
         const by = actor(actorId)
         if (!authorized(by, 'table-edit')) return { ok: false, error: 'This role cannot remove tables.' }
         if (get().domain.occupiedVisitByTable[tableId]) return { ok: false, error: 'This table is occupied and cannot be removed yet.' }
-        emit(base('TABLE_REMOVED', by, { tableId })); return { ok: true, value: undefined }
+        emit(editBase('TABLE_REMOVED', by, `table:${tableId}`, { tableId })); return { ok: true, value: undefined }
       },
       saveStation(station, actorId) {
         const by = actor(actorId)

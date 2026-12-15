@@ -19,12 +19,15 @@ export const selectMenuItems = createMemoSelector(state => Object.values(state.m
 export const selectActiveTables = createMemoSelector(state => Object.values(state.tables).filter(table => !table.archived))
 export const selectTableNumber = (state: AppState, tableId: string | undefined): number | undefined => {
   if (!tableId) return undefined
-  const index = selectActiveTables(state).findIndex(table => table.id === tableId)
-  return index < 0 ? undefined : index + 1
+  const tables = selectActiveTables(state)
+  const index = tables.findIndex(table => table.id === tableId)
+  if (index < 0) return undefined
+  return tables[index]?.tableNumber ?? index + 1
 }
 export const selectTableByNumber = (state: AppState, tableNumber: number | undefined) => {
   if (!tableNumber || !Number.isInteger(tableNumber) || tableNumber < 1) return undefined
-  return selectActiveTables(state)[tableNumber - 1]
+  const tables = selectActiveTables(state)
+  return tables.find(table => table.tableNumber === tableNumber) ?? (tables[tableNumber - 1]?.tableNumber === undefined ? tables[tableNumber - 1] : undefined)
 }
 export const selectActiveStations = createMemoSelector(state => Object.values(state.stations).filter(station => !station.archived))
 export const selectDefaultTable = createMemoSelector(state => selectActiveTables(state)[0])
@@ -168,9 +171,65 @@ export const selectManagerSummary = (state: AppState, staffId: string | undefine
   const orders = selectOrdersForStaff(state, staffId)
   const floor = selectFloorForStaff(state, staffId)
   const sales = Object.values(state.visits).reduce((sum, visit) => sum + (visit.billFrozen?.total ?? (visit.status === 'open' ? selectVisitBill(state, visit.id)?.total ?? 0 : 0)), 0)
-  const ratings = Object.values(state.visits).filter(visit => visit.rated !== undefined).map(visit => ({ tableName: state.tables[visit.tableId]?.name ?? '', stars: visit.rated!, ratedAt: visit.closedAt ?? visit.diningFinishedAt ?? visit.startedAt }))
+  const ratings = Object.values(state.visits).filter(visit => visit.rated !== undefined).map(visit => ({ tableName: state.tables[visit.tableId]?.name ?? '', stars: visit.rated!, ratedAt: visit.ratedAt ?? visit.closedAt ?? visit.diningFinishedAt ?? visit.startedAt }))
     .sort((left, right) => right.ratedAt - left.ratedAt)
   return { orders: orders.length, sales, currency: state.settings.currency, floor: floor.map(({ table, status }) => ({ key: table.id, name: table.name, status })), ratings }
+}
+
+function localDayBounds(now: number): [number, number] {
+  const start = new Date(now)
+  start.setHours(0, 0, 0, 0)
+  const end = new Date(start)
+  end.setDate(end.getDate() + 1)
+  return [start.getTime(), end.getTime()]
+}
+
+export function selectManagerDashboard(state: AppState, staffId: string | undefined, now = Date.now()) {
+  const [dayStart, nextDay] = localDayBounds(now)
+  const inToday = (ts: number) => ts >= dayStart && ts < nextDay
+  const ordersToday = selectOrdersForStaff(state, staffId).filter(order => inToday(order.createdAt))
+  const paidToday = Object.values(state.visits).flatMap(visit => visit.payments).filter(payment => payment.status === 'paid' && inToday(payment.ts))
+  const itemTotals = new Map<string, { name: string; quantity: number }>()
+  for (const order of ordersToday) for (const item of order.items) {
+    if (item.status !== 'active') continue
+    const current = itemTotals.get(item.itemId)
+    itemTotals.set(item.itemId, { name: item.name, quantity: (current?.quantity ?? 0) + item.quantity })
+  }
+  const tickets = Object.values(state.ticketsByStation).flat()
+  let warningTickets = 0
+  let lateTickets = 0
+  for (const ticket of tickets) {
+    if (ticket.doneAt) continue
+    const ticketOrder = state.orders[ticket.orderId]
+    if (!ticketOrder || !ticket.itemIds.some(id => ticketOrder.items.some(item => item.id === id && item.status === 'active'))) continue
+    const elapsed = Math.max(0, now - ticket.startedAt) * state.settings.demo.speed / 60_000
+    if (elapsed >= state.settings.kitchen.lateMin) lateTickets += 1
+    else if (elapsed >= state.settings.kitchen.warnMin) warningTickets += 1
+  }
+  const completedToday = tickets.filter(ticket => {
+    const order = state.orders[ticket.orderId]
+    return ticket.doneAt !== undefined && inToday(ticket.doneAt) && Boolean(order && ticket.itemIds.some(id => order.items.some(item => item.id === id && item.status === 'active')))
+  })
+  const ratings = Object.values(state.visits).filter(visit => visit.rated !== undefined && inToday(visit.ratedAt ?? visit.closedAt ?? visit.diningFinishedAt ?? visit.startedAt))
+  return {
+    todaySales: paidToday.reduce((sum, payment) => sum + payment.amount, 0),
+    todayOrderCount: ordersToday.length,
+    warningTickets,
+    lateTickets,
+    topDishes: [...itemTotals.entries()].map(([id, dish]) => ({ id, ...dish })).sort((left, right) => right.quantity - left.quantity || left.name.localeCompare(right.name)).slice(0, 3),
+    averagePrepMinutes: completedToday.length ? completedToday.reduce((sum, ticket) => sum + ((ticket.doneAt! - ticket.startedAt) / 60_000), 0) / completedToday.length : undefined,
+    averageRating: ratings.length ? ratings.reduce((sum, visit) => sum + visit.rated!, 0) / ratings.length : undefined,
+    ratingCount: ratings.length,
+    currency: state.settings.currency,
+  }
+}
+
+export function selectManagerTables(state: AppState) {
+  return Object.values(state.tables).sort((left, right) => {
+    const leftNumber = selectTableNumber(state, left.id) ?? Number.MAX_SAFE_INTEGER
+    const rightNumber = selectTableNumber(state, right.id) ?? Number.MAX_SAFE_INTEGER
+    return leftNumber - rightNumber || left.name.localeCompare(right.name)
+  })
 }
 export const selectKitchenForStaff = (state: AppState, staffId: string | undefined, now = Date.now()) => {
   const scopedTickets = selectTicketsForStaff(state, staffId)
@@ -344,7 +403,7 @@ export function selectKitchenColumns(state: AppState): KitchenColumn[] {
 }
 
 export function selectRatingsForManager(state: AppState) {
-  return Object.values(state.visits).filter(visit => visit.rated !== undefined).map(visit => ({ tableName: state.tables[visit.tableId]?.name ?? '', stars: visit.rated!, ratedAt: visit.closedAt ?? visit.diningFinishedAt ?? visit.startedAt }))
+  return Object.values(state.visits).filter(visit => visit.rated !== undefined).map(visit => ({ tableName: state.tables[visit.tableId]?.name ?? '', stars: visit.rated!, ratedAt: visit.ratedAt ?? visit.closedAt ?? visit.diningFinishedAt ?? visit.startedAt }))
     .sort((left, right) => right.ratedAt - left.ratedAt)
 }
 
@@ -496,7 +555,7 @@ export function selectRewardsBalance(state: AppState, dinerId: string): number {
 }
 
 export function roleCan(role: Role, path: string): boolean {
-  if (role === 'Admin') return path === '/admin'
+  if (role === 'Admin') return path === '/admin' || path.startsWith('/admin/') || ['/manager', '/manager/menu', '/manager/tables', '/manager/stations', '/manager/settings', '/manager/staff', '/staff/floor'].includes(path)
   const routes: Record<Role, string[]> = {
     Guest: ['/t/', '/menu'], Admin: ['/admin'], Manager: ['/manager', '/manager/menu', '/manager/tables', '/manager/stations', '/staff/floor'],
     Waiter: ['/staff', '/staff/floor'], Cook: ['/kitchen'],

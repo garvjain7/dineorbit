@@ -16,7 +16,7 @@ export type EditableMenuItem = {
   halfPrice?: number
 }
 export type MenuItem = EditableMenuItem & { available: boolean; archived: boolean }
-export type Table = { id: TableId; name: string; archived: boolean; qrRef?: string }
+export type Table = { id: TableId; name: string; archived: boolean; qrRef?: string; tableNumber?: number }
 export type Station = { id: StationId; name: string; archived: boolean }
 export type Category = { id: string; name: string; archived: boolean }
 export type QuizQuestion = { id: string; question: string; choices: string[]; answerIndex: number }
@@ -87,7 +87,7 @@ export type DomainEvent =
   | (EventBase & { type: 'MENU_ITEM_SAVED'; item: EditableMenuItem })
   | (EventBase & { type: 'MENU_ITEM_REMOVED'; itemId: string })
   | (EventBase & { type: 'ITEM_AVAILABILITY_SET'; itemId: string; available: boolean })
-  | (EventBase & { type: 'TABLE_SAVED'; table: { id: TableId; name: string; qrRef?: string } })
+  | (EventBase & { type: 'TABLE_SAVED'; table: { id: TableId; name: string; qrRef?: string; tableNumber?: number } })
   | (EventBase & { type: 'TABLE_REMOVED'; tableId: TableId })
   | (EventBase & { type: 'STATION_SAVED'; station: { id: StationId; name: string } })
   | (EventBase & { type: 'STATION_REMOVED'; stationId: StationId })
