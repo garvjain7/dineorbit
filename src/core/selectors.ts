@@ -87,11 +87,23 @@ export const selectFloorForStaff = (state: AppState, staffId: string | undefined
   const readyOrders = orders.filter(order => order.sentAt && !order.servedAt && selectOrderReady(state, order.id))
   const cookingOrders = orders.filter(order => order.sentAt && !order.servedAt && !selectOrderReady(state, order.id))
   const detail = phase === 'FREE' ? 'Available' : phase === 'OCCUPIED' ? 'Occupied · no order placed yet' : phase === 'ORDERING' ? 'Guest menu open · no order placed yet' : phase === 'WAITING' ? 'Order placed · waiting to be sent to the kitchen' : phase === 'COOKING' ? cookingOrders.length && readyOrders.length ? 'Some items are ready; kitchen is still preparing' : 'Kitchen is preparing the order' : phase === 'READY' ? 'All kitchen tickets are ready to serve' : phase === 'EATING' ? 'Food served · guests are dining' : phase === 'SITTING' ? 'Meal finished · guests are still seated' : phase === 'BILL' ? help?.kind === 'bill' ? 'Bill requested' : 'Payment in progress' : phase === 'PAID' ? 'Paid · waiting for table clearance' : 'Available'
+  const canClear = Boolean(visit && !help && ['PAID', 'OCCUPIED', 'ORDERING'].includes(phase))
+  const clearBlockedReason = !visit ? undefined
+    : help ? 'Attend the active table request before clearing this table.'
+      : phase === 'SITTING' ? 'The meal is finished, but the bill is still open. Request the bill and record all payments before clearing.'
+        : phase === 'BILL' ? 'Complete every guest payment before clearing this table.'
+          : phase === 'WAITING' ? 'This order has not been sent to the kitchen. Send it or resolve the order before clearing.'
+            : phase === 'COOKING' ? 'Wait for the kitchen to finish, then serve the order before closing the bill.'
+              : phase === 'READY' ? 'Serve the ready order, then request and complete the bill before clearing.'
+                : phase === 'EATING' ? 'Mark the meal finished, then request and complete the bill before clearing.'
+                  : undefined
   return {
     table,
     status,
     phase,
     visitId: visit?.id,
+    canClear,
+    clearBlockedReason,
     detail,
     stateAgeLabel: phaseSince === undefined ? undefined : formatWaitAge(now - phaseSince),
     occupancyAgeLabel: occupiedSince === undefined ? undefined : formatWaitAge(now - occupiedSince),
@@ -109,9 +121,13 @@ export const selectFloorMapForStaff = (state: AppState, staffId: string | undefi
   const columns = 4
   const rowHeight = 118
   const rows = Math.ceil(tables.length / columns)
+  const priority = (status: TableState) => status === 'HELP' ? 0 : status === 'BILL' ? 1 : status === 'READY' ? 2 : 3
+  const defaultTableId = [...tables].sort((a, b) => priority(a.status) - priority(b.status))[0]?.table.id
   return {
     width: 480,
     height: Math.max(132, 14 + rows * rowHeight),
+    defaultTableId,
+    helpQueue: tables.filter(entry => entry.help),
     tables: tables.map((entry, index) => ({
       ...entry,
       x: 60 + (index % columns) * 120,
@@ -137,7 +153,7 @@ export const selectOrdersForStaffView = (state: AppState, staffId: string | unde
 })
 export const selectWaiterDesk = (state: AppState, staffId: string | undefined, now = Date.now()) => {
   const staff = selectStaffById(state, staffId)
-  if (!staff?.active || staff.role !== 'Waiter') return { tables: [], orders: [], visits: [], menu: [], currency: state.settings.currency }
+  if (!staff?.active || staff.role !== 'Waiter') return { tables: [], orders: [], urgentOrders: [], cookingOrders: [], servedOrders: [], visits: [], pendingCash: [], helpQueue: [], hasUrgentActions: false, menu: [], currency: state.settings.currency }
   const orders = selectOrdersForStaff(state, staffId).map(order => {
     const visit = state.visits[order.visitId]
     const bill = selectVisitBill(state, order.visitId)
@@ -146,7 +162,8 @@ export const selectWaiterDesk = (state: AppState, staffId: string | undefined, n
     const served = Boolean(order.servedAt)
     return {
       id: order.id, tableId: order.tableId, tableName: state.tables[order.tableId]?.name ?? '', orderNumber: order.orderNo,
-      visitId: order.visitId, sent, served, ready,
+      visitId: order.visitId, sent, served, ready, createdAt: order.createdAt,
+      elapsedLabel: formatWaitAge(now - (order.sentAt ?? order.createdAt)),
       statusLabel: served ? 'Served' : ready ? 'Ready to serve' : sent ? 'Cooking' : 'New',
       hasActiveItems: order.items.some(item => item.status === 'active'),
       items: order.items.map(item => ({ ...item, lineTotal: item.price * item.quantity, canCancel: !sent && item.status === 'active', canVoid: sent && item.status === 'active' })),
@@ -162,8 +179,16 @@ export const selectWaiterDesk = (state: AppState, staffId: string | undefined, n
       dinerId: payment.dinerId, dinerName: visit.diners.find(diner => diner.id === payment.dinerId)?.name || 'Guest', amount: payment.amount,
     })),
   }))
+  const urgentOrders = orders.filter(order => (!order.sent && order.hasActiveItems) || (order.ready && !order.served))
+    .sort((a, b) => Number(a.ready) - Number(b.ready) || a.createdAt - b.createdAt)
+  const cookingOrders = orders.filter(order => order.sent && !order.ready && !order.served)
+  const servedOrders = orders.filter(order => order.served)
+  const pendingCash = visits.flatMap(visit => visit.pendingCash.map(payment => ({ ...payment, visitId: visit.id, tableName: visit.tableName })))
+  const tables = selectFloorForStaff(state, staffId, now)
+  const helpQueue = tables.filter(entry => entry.help)
   return {
-    tables: selectFloorForStaff(state, staffId, now), orders, visits,
+    tables, orders, urgentOrders, cookingOrders, servedOrders, visits, pendingCash, helpQueue,
+    hasUrgentActions: urgentOrders.length > 0 || pendingCash.length > 0 || helpQueue.length > 0,
     menu: selectGuestMenu(state), currency: state.settings.currency,
   }
 }
@@ -231,25 +256,38 @@ export function selectManagerTables(state: AppState) {
     return leftNumber - rightNumber || left.name.localeCompare(right.name)
   })
 }
-export const selectKitchenForStaff = (state: AppState, staffId: string | undefined, now = Date.now()) => {
+export type KitchenTicketSort = 'pending-first' | 'oldest-first' | 'newest-first'
+export const selectKitchenForStaff = (state: AppState, staffId: string | undefined, now = Date.now(), query = '', sort: KitchenTicketSort = 'pending-first') => {
   const scopedTickets = selectTicketsForStaff(state, staffId)
   const stationIds = new Set(scopedTickets.map(entry => entry.stationId))
   const staff = selectStaffById(state, staffId)
   if (staff?.role === 'Admin') for (const id of Object.keys(state.stations)) stationIds.add(id)
   if (staff?.role === 'Cook') for (const id of staff.stationIds) if (state.stations[id]) stationIds.add(id)
-  return [...stationIds].map(id => ({ id, name: state.stations[id]?.name ?? '', archived: state.stations[id]?.archived ?? true, tickets: scopedTickets.filter(entry => entry.stationId === id).map(({ ticket }) => {
+  const normalizedQuery = query.trim().toLocaleLowerCase()
+  return [...stationIds].map(id => {
+    const stationTickets = scopedTickets.filter(entry => entry.stationId === id).map(({ ticket }) => {
     const order = state.orders[ticket.orderId]
     const elapsedMs = (ticket.doneAt ?? now) - ticket.startedAt
     const done = Boolean(ticket.doneAt)
     const late = !done && elapsedMs * state.settings.demo.speed >= state.settings.kitchen.lateMin * 60_000
     const warning = !done && !late && elapsedMs * state.settings.demo.speed >= state.settings.kitchen.warnMin * 60_000
     return {
-      key: ticket.id, tableName: state.tables[ticket.tableId]?.name ?? '', orderNumber: order?.orderNo,
+      key: ticket.id, tableName: state.tables[ticket.tableId]?.name ?? '', orderNumber: order?.orderNo, startedAt: ticket.startedAt, doneAt: ticket.doneAt,
       done, elapsedLabel: formatElapsed(elapsedMs), instructions: [...new Set(ticket.itemIds.map(id => order?.items.find(item => item.id === id)?.instructions?.trim()).filter((value): value is string => Boolean(value)))].join(' · '), urgency: done ? 'ready' as const : late ? 'late' as const : warning ? 'warning' as const : 'normal' as const,
       urgencyLabel: done ? 'Ready' : late ? 'Running late' : warning ? 'Needs attention' : 'In preparation',
       items: ticket.itemIds.map(itemId => order?.items.find(item => item.id === itemId && item.status === 'active')).filter((item): item is NonNullable<typeof item> => Boolean(item)).map(item => ({ id: item.id, itemId: item.itemId, label: `${item.quantity} × ${item.name}`, instructions: item.instructions, available: Boolean(state.menu[item.itemId]?.available) })),
     }
-  }).filter(ticket => ticket.items.length > 0) }))
+    }).filter(ticket => ticket.items.length > 0)
+    const matches = stationTickets.filter(ticket => !normalizedQuery || `${state.stations[id]?.name ?? ''} ${ticket.tableName} ${ticket.orderNumber ?? ''} ${ticket.instructions} ${ticket.items.map(item => `${item.label} ${item.instructions ?? ''}`).join(' ')}`.toLocaleLowerCase().includes(normalizedQuery))
+    const active = matches.filter(ticket => !ticket.done).sort((a, b) => {
+      if (sort === 'oldest-first') return a.startedAt - b.startedAt
+      if (sort === 'newest-first') return b.startedAt - a.startedAt
+      const rank = (urgency: string) => urgency === 'late' ? 0 : urgency === 'warning' ? 1 : 2
+      return rank(a.urgency) - rank(b.urgency) || a.startedAt - b.startedAt
+    })
+    const readyTickets = matches.filter(ticket => ticket.done).sort((a, b) => (a.doneAt ?? 0) - (b.doneAt ?? 0))
+    return { id, name: state.stations[id]?.name ?? '', archived: state.stations[id]?.archived ?? true, tickets: active, readyTickets, activeCount: active.length, readyCount: readyTickets.length, totalMatchCount: matches.length }
+  })
 }
 export type GuestMenuView = {
   table?: { id: string; name: string; tableNumber?: number }

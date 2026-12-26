@@ -191,6 +191,21 @@ describe('verified review prompt regressions', () => {
     expect(ticket?.urgency).toBe('warning')
   })
 
+  it('keeps active kitchen tickets ahead of ready tickets and searches ticket content', () => {
+    let state = opened()
+    const place = (orderId: string, lineId: string, ts: number) => baseEvent('ORDER_PLACED', `place:${orderId}`, ts, { tableId, visitId, orderId, roundId: `round:${orderId}`, items: [{ ...line, id: lineId }] })
+    state = reducer(state, place('order:kitchen-first', 'line:kitchen-first', 2))
+    state = reducer(state, baseEvent('SENT_TO_KITCHEN', 'send:kitchen-first', 3, { orderId: 'order:kitchen-first' }))
+    state = reducer(state, place('order:kitchen-second', 'line:kitchen-second', 4))
+    state = reducer(state, baseEvent('SENT_TO_KITCHEN', 'send:kitchen-second', 5, { orderId: 'order:kitchen-second' }))
+    state = reducer(state, baseEvent('TICKET_DONE', 'done:kitchen-first', 6, { ticketId: `auto:sent:order:kitchen-first:${item.stationId}` }))
+    const cook = Object.values(state.staff).find(person => person.role === 'Cook' && person.stationIds.includes(item.stationId))!
+    const [station] = selectKitchenForStaff(state, cook.id, 7, item.name)
+    expect(station?.tickets.map(ticket => ticket.key)).toEqual([`auto:sent:order:kitchen-second:${item.stationId}`])
+    expect(station?.readyTickets.map(ticket => ticket.key)).toEqual([`auto:sent:order:kitchen-first:${item.stationId}`])
+    expect(selectKitchenForStaff(state, cook.id, 7, 'not a real dish')[0]?.totalMatchCount).toBe(0)
+  })
+
   it('does not let the ambient simulator open a physical occupied table', () => {
     const state = opened()
     const emit = vi.fn()

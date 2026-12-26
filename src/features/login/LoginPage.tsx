@@ -43,7 +43,7 @@ export function LoginPage() {
         <summary>Demo accounts</summary>
         <p>These fixed demo credentials are for this browser prototype.</p>
         <div className="demo-account-list">{accounts.map(account => <article key={`${account.role}-${account.username}`}>
-          <div><strong>{account.role}</strong><span>{account.username}</span></div>
+          <div><strong>{account.role}</strong><span>User ID · {account.username}</span><span>Password · {account.password}</span></div>
           <button type="button" className="quiet-button login-use" onClick={() => { setUsername(account.username); setPassword(account.password); setError('') }}>Use</button>
         </article>)}</div>
       </details>

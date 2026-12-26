@@ -14,6 +14,17 @@
   --color-caution: #a8752e;
   --color-late: #b95448;
   --color-focus: #d59a50;
+  --color-waiter-canvas: #f4f2ed;
+  --color-waiter-surface: #ffffff;
+  --color-waiter-ink: #262824;
+  --color-waiter-muted: #696b65;
+  --color-waiter-line: #dfded8;
+  --color-waiter-accent: #bd5638;
+  --color-waiter-accent-pressed: #963f2b;
+  --color-waiter-alert: #b74b42;
+  --color-waiter-disabled: #eeece6;
+  --color-waiter-caution-ink: #87591d;
+  --color-waiter-positive-ink: #426b4d;
   --font-sans: "Source Sans 3", ui-sans-serif, system-ui, sans-serif;
   --font-display: Lora, Georgia, serif;
   --spacing-unit: 4px;

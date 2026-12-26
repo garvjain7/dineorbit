@@ -50,8 +50,9 @@ export function OwnerPanel() {
    if (result.ok) setNewDish({ name: '', price: '', halfPrice: '', categoryId: firstCategory, stationId: firstStation, prepMinutes: '' })
  }
 
- return <main className="staff-page">
+ return <main className="staff-page manager-page owner-page">
     <header className="page-header"><div><p className="eyebrow">{management.restaurantName} · Menu</p><h1>Menu controls</h1><p>Signed in as {identity?.name}</p></div><div className="workspace-actions"><Link className="manager-home-link" to={identity?.role === 'Admin' ? '/admin' : '/manager'}>← {identity?.role === 'Admin' ? 'Admin home' : 'Manager home'}</Link><button className="quiet-button" type="button" onClick={() => { signOut(); navigate('/login') }}>Sign out</button></div></header>
+   <nav className="manager-links" aria-label="Manager pages"><Link to="/manager">Floor overview</Link><Link className="is-current" to="/manager/menu" aria-current="page">Menu controls</Link><Link to="/manager/tables">Tables</Link><Link to="/manager/stations">Kitchen stations</Link></nav>
    {identity?.role === 'Admin' && <section className="owner-section" aria-labelledby="rename-title"><h2 id="rename-title">Restaurant name</h2><form className="inline-form" onSubmit={event => { event.preventDefault(); const result = renameRestaurant(name); setStatus(result.ok ? 'Restaurant name updated.' : result.error) }}><label className="sr-only" htmlFor="restaurant-name">Restaurant name</label><input id="restaurant-name" value={name} onChange={event => setName(event.target.value)} placeholder="New restaurant name" /><button type="submit">Save name</button></form></section>}
    <section className="owner-section" aria-labelledby="menu-title"><h2 id="menu-title">Menu</h2><div className="owner-dishes">{management.dishes.map((item, index) => {
      const fieldId = `menu-price-${index}`
