@@ -1,8 +1,8 @@
 import nodemailer from 'nodemailer'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { GuestBillEmail } from './GuestBillEmail'
-import { createRateLimiter } from './rateLimit'
+import { GuestBillEmail } from './GuestBillEmail.js'
+import { createRateLimiter } from './rateLimit.js'
 
 type BillLine = { name: string; quantity: number; unitPrice: number; total: number }
 type BillEmailRequest = {

@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { handleGuestOtp } from '../server/guestOtpHandler'
+import { handleGuestOtp } from '../server/guestOtpHandler.js'
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Cache-Control', 'no-store')

@@ -3,8 +3,8 @@ import { loadEnv as loadViteEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import type { Plugin } from 'vite'
-import { handleGuestOtp } from './server/guestOtpHandler'
-import { handleGuestBillEmail } from './server/guestBillEmailHandler'
+import { handleGuestOtp } from './server/guestOtpHandler.js'
+import { handleGuestBillEmail } from './server/guestBillEmailHandler.js'
 
 function demoEmailDevApi(): Plugin {
   return {
